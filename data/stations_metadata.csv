@@ -1,0 +1,13 @@
+﻿station,station_cn,lat,lon,zone,zone_cn,ring_dist_km
+Aotizhongxin,奥体中心,39.982,116.397,Urban,城区,7.8
+Dongsi,东四,39.929,116.417,Urban,城区,2.9
+Guanyuan,官园,39.929,116.339,Urban,城区,5.3
+Nongzhanguan,农展馆,39.937,116.461,Urban,城区,6.4
+Tiantan,天坛,39.886,116.407,Urban,城区,3.5
+Wanliu,万柳,39.987,116.287,Urban,城区,11.7
+Wanshouxigong,万寿西宫,39.878,116.352,Urban,城区,5.2
+Gucheng,古城,39.914,116.184,Transition,城郊过渡,17.8
+Changping,昌平,40.217,116.23,Suburban,远郊城镇,36.2
+Shunyi,顺义,40.127,116.655,Suburban,远郊城镇,32.1
+Huairou,怀柔,40.328,116.628,Suburban,远郊城镇,50.6
+Dingling,定陵,40.292,116.22,Background,北部对照,44.3

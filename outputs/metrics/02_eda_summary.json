@@ -1,0 +1,135 @@
+{
+  "overall": {
+    "n_obs": 17532,
+    "pm25_mean": 79.85,
+    "pm25_sd": 69.41,
+    "pm25_median": 60.5,
+    "pm25_p90": 167.29,
+    "pm25_p95": 225.42,
+    "heavy_poll_pct": 12.59
+  },
+  "spatial_heterogeneity": {
+    "anova_log_pm25_F": 22.415,
+    "anova_log_pm25_p": 3.245437241522971e-46,
+    "kruskal_pm25_H": 212.341,
+    "kruskal_pm25_p": 2.0299601854005426e-39,
+    "highest_station": {
+      "station": "Dongsi",
+      "station_cn": "东四",
+      "pm25_mean": 86.22100616016426,
+      "heavy_pct": 14.168377823408623
+    },
+    "lowest_station": {
+      "station": "Dingling",
+      "station_cn": "定陵",
+      "pm25_mean": 66.20459958932238,
+      "heavy_pct": 9.377138945927447
+    }
+  },
+  "regime_tests": {
+    "heating_mean": 95.04,
+    "non_heating_mean": 72.3,
+    "heating_diff_pct": 31.46,
+    "heating_mwu_p": 1.0992505505844525e-19,
+    "south_wind_mean": 84.49,
+    "north_wind_mean": 58.75,
+    "south_vs_north_ratio": 1.44,
+    "wind_mwu_p": 0.0
+  },
+  "vif_with_dewp": {
+    "TEMP": 71.457,
+    "PRES": 3.893,
+    "DEWP": 127.059,
+    "RH": 28.917,
+    "TEMP_range": 1.642,
+    "WSPM": 5.215,
+    "wind_u": 1.803,
+    "wind_v": 1.732,
+    "calm_ratio": 3.275,
+    "log_rain": 1.441,
+    "time_year": 1.089
+  },
+  "vif_selected": {
+    "TEMP": 7.148,
+    "PRES": 4.026,
+    "RH": 3.099,
+    "TEMP_range": 1.643,
+    "WSPM": 5.194,
+    "wind_u": 1.805,
+    "wind_v": 1.697,
+    "calm_ratio": 3.235,
+    "log_rain": 1.413,
+    "time_year": 1.101,
+    "heating_season": 3.512
+  },
+  "temporal_autocorrelation": {
+    "city_log_pm25_acf_lag1_to_7": [
+      0.539,
+      0.1525,
+      0.0065,
+      -0.0136,
+      0.0047,
+      0.0162,
+      0.0053
+    ],
+    "city_log_pm25_pacf_lag1_to_7": [
+      0.539,
+      -0.1944,
+      0.0191,
+      0.0051,
+      0.0142,
+      0.0047,
+      -0.012
+    ],
+    "ljung_box_Q": {
+      "1": {
+        "stat": 425.26,
+        "p": 1.747285707175582e-94
+      },
+      "3": {
+        "stat": 459.41,
+        "p": 2.979926689943093e-99
+      },
+      "7": {
+        "stat": 460.14,
+        "p": 2.9477847317296454e-95
+      },
+      "14": {
+        "stat": 491.45,
+        "p": 6.026954900866919e-96
+      }
+    },
+    "station_mean_lag1_acf": 0.5296,
+    "station_lag1_acfs": {
+      "Aotizhongxin": 0.5293,
+      "Changping": 0.5431,
+      "Dingling": 0.5377,
+      "Dongsi": 0.5132,
+      "Guanyuan": 0.5266,
+      "Gucheng": 0.5349,
+      "Huairou": 0.5465,
+      "Nongzhanguan": 0.5295,
+      "Shunyi": 0.5299,
+      "Tiantan": 0.5156,
+      "Wanliu": 0.5358,
+      "Wanshouxigong": 0.5134
+    }
+  },
+  "top_spearman_with_pm25": {
+    "PM10": 0.9107,
+    "CO": 0.8428,
+    "NO2": 0.6672,
+    "SO2": 0.5182,
+    "RH": 0.471,
+    "WSPM": -0.4485,
+    "calm_ratio": 0.4111,
+    "wind_v": 0.3456,
+    "wind_u": -0.2949,
+    "O3": -0.2017,
+    "DEWP": 0.1763,
+    "TEMP_range": -0.0744,
+    "TEMP": -0.0558,
+    "PRES": -0.0234,
+    "RAIN": 0.0103
+  }
+}

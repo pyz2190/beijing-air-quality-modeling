@@ -1,0 +1,288 @@
+{
+  "source": "UCI Beijing Multi-Site Air-Quality Dataset (CC BY 4.0)",
+  "date_range": [
+    "2013-03-01",
+    "2017-02-28"
+  ],
+  "n_stations": 12,
+  "total_hourly_rows": 420768,
+  "total_daily_rows": 17532,
+  "train_rows": 13152,
+  "test_rows": 4380,
+  "low_valid_hours_replaced": 77,
+  "daily_missing_before": {
+    "PM25": {
+      "count": 65,
+      "pct": 0.371
+    },
+    "PM10": {
+      "count": 44,
+      "pct": 0.251
+    },
+    "SO2": {
+      "count": 85,
+      "pct": 0.485
+    },
+    "NO2": {
+      "count": 138,
+      "pct": 0.787
+    },
+    "CO": {
+      "count": 373,
+      "pct": 2.128
+    },
+    "O3": {
+      "count": 121,
+      "pct": 0.69
+    },
+    "TEMP": {
+      "count": 0,
+      "pct": 0.0
+    },
+    "PRES": {
+      "count": 0,
+      "pct": 0.0
+    },
+    "DEWP": {
+      "count": 0,
+      "pct": 0.0
+    },
+    "RH": {
+      "count": 0,
+      "pct": 0.0
+    },
+    "WSPM": {
+      "count": 0,
+      "pct": 0.0
+    },
+    "wind_u": {
+      "count": 0,
+      "pct": 0.0
+    },
+    "wind_v": {
+      "count": 0,
+      "pct": 0.0
+    }
+  },
+  "daily_missing_after_core": 0,
+  "outlier_summary": {
+    "Q1": 30.12,
+    "Median": 60.5,
+    "Q3": 107.54,
+    "IQR": 77.42,
+    "IQR_upper_fence": 223.67,
+    "count_above_IQR_fence": 900,
+    "pct_above_IQR_fence": 5.13,
+    "P99_5": 377.86,
+    "max_PM25": 567.42,
+    "skewness_raw_PM25": 1.866,
+    "skewness_log1p_PM25": -0.256
+  },
+  "aqi_grade_distribution": {
+    "0": 5186,
+    "1": 5259,
+    "2": 4880,
+    "3": 2207
+  },
+  "heavy_pollution_rate_pct": 12.59,
+  "hourly_missing_by_station": [
+    {
+      "station": "Aotizhongxin",
+      "hourly_rows": 35064,
+      "miss_pct_PM2.5": 2.638,
+      "miss_pct_PM10": 2.048,
+      "miss_pct_SO2": 2.667,
+      "miss_pct_NO2": 2.918,
+      "miss_pct_CO": 5.065,
+      "miss_pct_O3": 4.902,
+      "miss_pct_TEMP": 0.057,
+      "miss_pct_PRES": 0.057,
+      "miss_pct_DEWP": 0.057,
+      "miss_pct_RAIN": 0.057,
+      "miss_pct_wd": 0.231,
+      "miss_pct_WSPM": 0.04
+    },
+    {
+      "station": "Changping",
+      "hourly_rows": 35064,
+      "miss_pct_PM2.5": 2.207,
+      "miss_pct_PM10": 1.66,
+      "miss_pct_SO2": 1.791,
+      "miss_pct_NO2": 1.902,
+      "miss_pct_CO": 4.338,
+      "miss_pct_O3": 1.723,
+      "miss_pct_TEMP": 0.151,
+      "miss_pct_PRES": 0.143,
+      "miss_pct_DEWP": 0.151,
+      "miss_pct_RAIN": 0.145,
+      "miss_pct_wd": 0.399,
+      "miss_pct_WSPM": 0.123
+    },
+    {
+      "station": "Dingling",
+      "hourly_rows": 35064,
+      "miss_pct_PM2.5": 2.222,
+      "miss_pct_PM10": 1.871,
+      "miss_pct_SO2": 2.082,
+      "miss_pct_NO2": 3.519,
+      "miss_pct_CO": 5.738,
+      "miss_pct_O3": 3.462,
+      "miss_pct_TEMP": 0.151,
+      "miss_pct_PRES": 0.143,
+      "miss_pct_DEWP": 0.151,
+      "miss_pct_RAIN": 0.145,
+      "miss_pct_wd": 0.399,
+      "miss_pct_WSPM": 0.123
+    },
+    {
+      "station": "Dongsi",
+      "hourly_rows": 35064,
+      "miss_pct_PM2.5": 2.139,
+      "miss_pct_PM10": 1.577,
+      "miss_pct_SO2": 1.891,
+      "miss_pct_NO2": 4.566,
+      "miss_pct_CO": 9.118,
+      "miss_pct_O3": 1.894,
+      "miss_pct_TEMP": 0.057,
+      "miss_pct_PRES": 0.057,
+      "miss_pct_DEWP": 0.057,
+      "miss_pct_RAIN": 0.057,
+      "miss_pct_wd": 0.222,
+      "miss_pct_WSPM": 0.04
+    },
+    {
+      "station": "Guanyuan",
+      "hourly_rows": 35064,
+      "miss_pct_PM2.5": 1.757,
+      "miss_pct_PM10": 1.223,
+      "miss_pct_SO2": 1.352,
+      "miss_pct_NO2": 1.879,
+      "miss_pct_CO": 4.999,
+      "miss_pct_O3": 3.345,
+      "miss_pct_TEMP": 0.057,
+      "miss_pct_PRES": 0.057,
+      "miss_pct_DEWP": 0.057,
+      "miss_pct_RAIN": 0.057,
+      "miss_pct_wd": 0.231,
+      "miss_pct_WSPM": 0.04
+    },
+    {
+      "station": "Gucheng",
+      "hourly_rows": 35064,
+      "miss_pct_PM2.5": 1.842,
+      "miss_pct_PM10": 1.087,
+      "miss_pct_SO2": 1.446,
+      "miss_pct_NO2": 1.905,
+      "miss_pct_CO": 3.996,
+      "miss_pct_O3": 2.079,
+      "miss_pct_TEMP": 0.145,
+      "miss_pct_PRES": 0.143,
+      "miss_pct_DEWP": 0.145,
+      "miss_pct_RAIN": 0.123,
+      "miss_pct_wd": 0.453,
+      "miss_pct_WSPM": 0.12
+    },
+    {
+      "station": "Huairou",
+      "hourly_rows": 35064,
+      "miss_pct_PM2.5": 2.718,
+      "miss_pct_PM10": 2.216,
+      "miss_pct_SO2": 2.795,
+      "miss_pct_NO2": 4.674,
+      "miss_pct_CO": 4.055,
+      "miss_pct_O3": 3.283,
+      "miss_pct_TEMP": 0.145,
+      "miss_pct_PRES": 0.151,
+      "miss_pct_DEWP": 0.151,
+      "miss_pct_RAIN": 0.157,
+      "miss_pct_wd": 0.861,
+      "miss_pct_WSPM": 0.14
+    },
+    {
+      "station": "Nongzhanguan",
+      "hourly_rows": 35064,
+      "miss_pct_PM2.5": 1.791,
+      "miss_pct_PM10": 1.255,
+      "miss_pct_SO2": 1.272,
+      "miss_pct_NO2": 1.974,
+      "miss_pct_CO": 3.439,
+      "miss_pct_O3": 1.443,
+      "miss_pct_TEMP": 0.057,
+      "miss_pct_PRES": 0.057,
+      "miss_pct_DEWP": 0.057,
+      "miss_pct_RAIN": 0.057,
+      "miss_pct_wd": 0.222,
+      "miss_pct_WSPM": 0.04
+    },
+    {
+      "station": "Shunyi",
+      "hourly_rows": 35064,
+      "miss_pct_PM2.5": 2.604,
+      "miss_pct_PM10": 1.563,
+      "miss_pct_SO2": 3.696,
+      "miss_pct_NO2": 3.893,
+      "miss_pct_CO": 6.211,
+      "miss_pct_O3": 4.247,
+      "miss_pct_TEMP": 0.145,
+      "miss_pct_PRES": 0.145,
+      "miss_pct_DEWP": 0.154,
+      "miss_pct_RAIN": 0.145,
+      "miss_pct_wd": 1.377,
+      "miss_pct_WSPM": 0.125
+    },
+    {
+      "station": "Tiantan",
+      "hourly_rows": 35064,
+      "miss_pct_PM2.5": 1.931,
+      "miss_pct_PM10": 1.703,
+      "miss_pct_SO2": 3.188,
+      "miss_pct_NO2": 2.122,
+      "miss_pct_CO": 3.211,
+      "miss_pct_O3": 2.404,
+      "miss_pct_TEMP": 0.057,
+      "miss_pct_PRES": 0.057,
+      "miss_pct_DEWP": 0.057,
+      "miss_pct_RAIN": 0.057,
+      "miss_pct_wd": 0.222,
+      "miss_pct_WSPM": 0.04
+    },
+    {
+      "station": "Wanliu",
+      "hourly_rows": 35064,
+      "miss_pct_PM2.5": 1.089,
+      "miss_pct_PM10": 0.81,
+      "miss_pct_SO2": 1.64,
+      "miss_pct_NO2": 3.052,
+      "miss_pct_CO": 5.168,
+      "miss_pct_O3": 6.009,
+      "miss_pct_TEMP": 0.057,
+      "miss_pct_PRES": 0.057,
+      "miss_pct_DEWP": 0.057,
+      "miss_pct_RAIN": 0.057,
+      "miss_pct_wd": 0.351,
+      "miss_pct_WSPM": 0.04
+    },
+    {
+      "station": "Wanshouxigong",
+      "hourly_rows": 35064,
+      "miss_pct_PM2.5": 1.985,
+      "miss_pct_PM10": 1.38,
+      "miss_pct_SO2": 1.908,
+      "miss_pct_NO2": 2.15,
+      "miss_pct_CO": 3.699,
+      "miss_pct_O3": 3.074,
+      "miss_pct_TEMP": 0.054,
+      "miss_pct_PRES": 0.054,
+      "miss_pct_DEWP": 0.054,
+      "miss_pct_RAIN": 0.054,
+      "miss_pct_wd": 0.225,
+      "miss_pct_WSPM": 0.037
+    }
+  ],
+  "data_files_size_mb": {
+    "beijing_daily_modeling.csv": 5.389,
+    "beijing_daily_panel_raw.csv": 2.543,
+    "stations_metadata.csv": 0.001
+  },
+  "total_data_size_mb": 7.933
+}
