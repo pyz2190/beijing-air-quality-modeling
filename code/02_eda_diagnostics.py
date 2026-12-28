@@ -3,20 +3,21 @@
 02_eda_diagnostics.py
 探索性统计分析与经典假设违背诊断：
 1. 12 站点空间异质性统计检验（单因素 ANOVA + 非参数 Kruskal-Wallis）
-2. 采暖季 vs 非采暖季、南风 vs 北风对比检验（Mann-Whitney U + Cliff's delta / 效应量）
+2. 采暖季 vs 非采暖季、南风 vs 北风对比检验（Mann-Whitney U，仅作独立性假定下的参考）
 3. 协变量多重共线性诊断（VIF 方差膨胀因子）
-4. 时间自相关诊断（站内 ACF/PACF、Ljung-Box Q 检验）
+4. 时间自相关诊断（全市 ACF 与站内一阶相关）
 5. 气象-污染物相关矩阵与年度原始观测统计
 """
 
 import json
+import patsy
+from protocol import read_panel, valid_days, MET_NUM_FEATURES, OLS_FORMULA
 from pathlib import Path
 import numpy as np
 import pandas as pd
 from scipy import stats
 from statsmodels.stats.outliers_influence import variance_inflation_factor
-from statsmodels.stats.diagnostic import acorr_ljungbox
-from statsmodels.tsa.stattools import acf, pacf
+from statsmodels.tsa.stattools import acf
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 DATA_DIR = BASE_DIR / "data"
@@ -25,7 +26,7 @@ METRICS_DIR.mkdir(parents=True, exist_ok=True)
 
 
 def run_eda_diagnostics():
-    df = pd.read_csv(DATA_DIR / "beijing_daily_modeling.csv", parse_dates=["date"])
+    df = valid_days(read_panel(DATA_DIR))
     meta = pd.read_csv(DATA_DIR / "stations_metadata.csv")
     df = df.merge(meta[["station", "station_cn", "zone_cn", "lat", "lon", "ring_dist_km"]], on="station", how="left")
 
@@ -90,34 +91,26 @@ def run_eda_diagnostics():
     season_stats = season_stats.sort_values("season")
     season_stats.to_csv(METRICS_DIR / "season_stats.csv", index=False, float_format="%.3f")
 
-    # 4. VIF 多重共线性检验（对比：引入全部气象原变量 vs 剔除强共线露点 DEWP 后的精简气象特征集）
-    vif_full_cols = ["TEMP", "PRES", "DEWP", "RH", "TEMP_range", "WSPM", "wind_u", "wind_v", "calm_ratio", "log_rain", "time_year"]
-    vif_clean_cols = ["TEMP", "PRES", "RH", "TEMP_range", "WSPM", "wind_u", "wind_v", "calm_ratio", "log_rain", "time_year", "heating_season"]
+    # 与训练期主回归完全相同的行、站点固定效应和季节谐波，仅切换 DEWP。
+    train = df.loc[df.split == "train"].dropna(subset=MET_NUM_FEATURES + ["log_PM25"])
+    def compute_vif(extra):
+        x = patsy.dmatrix(OLS_FORMULA.split("~")[1] + extra, train, return_type="dataframe")
+        return {col: round(float(variance_inflation_factor(x.to_numpy(), j)), 3)
+                for j, col in enumerate(x) if col in MET_NUM_FEATURES + ["DEWP"]}
+    vif_full = compute_vif(" + DEWP")
+    vif_clean = compute_vif("")
 
-    def compute_vif(cols):
-        X = df[cols].dropna().copy()
-        X = (X - X.mean()) / X.std()
-        X["const"] = 1.0
-        vals = {}
-        for i, c in enumerate(cols):
-            vals[c] = round(float(variance_inflation_factor(X.values, i)), 3)
-        return vals
-
-    vif_full = compute_vif(vif_full_cols)
-    vif_clean = compute_vif(vif_clean_cols)
-
-    # 5. 时间自相关诊断（以全市日均序列及代表站点东四为例）
+    # 5. 时间自相关诊断（以全市日均序列及各站为例）
     city_daily = df.groupby("date", as_index=False)["PM25"].mean().sort_values("date")
-    city_log = np.log1p(city_daily["PM25"].values)
-    acf_vals = acf(city_log, nlags=14, fft=True)
-    pacf_vals = pacf(city_log, nlags=14, method="ywm")
-    lb_df = acorr_ljungbox(city_log, lags=[1, 3, 7, 14], return_df=True)
+    city_log = np.log1p(city_daily.set_index("date").PM25.asfreq("D").to_numpy())
+    acf_vals = acf(city_log, nlags=14, fft=True, missing="conservative")
+
 
     # 站内平均 lag-1 自相关系数
     station_lag1_acfs = {}
     for st, g in df.sort_values("date").groupby("station"):
-        s = g["log_PM25"].values
-        station_lag1_acfs[st] = round(float(np.corrcoef(s[:-1], s[1:])[0, 1]), 4)
+        s = g.set_index("date").log_PM25.asfreq("D")
+        station_lag1_acfs[st] = round(float(s.autocorr()), 4)
 
     # 6. 相关性矩阵（Spearman 秩相关，适合偏态数据）
     corr_cols = ["PM25", "PM10", "SO2", "NO2", "CO", "O3", "TEMP", "TEMP_range", "PRES", "DEWP", "RH", "RAIN", "WSPM", "wind_u", "wind_v", "calm_ratio"]
@@ -134,6 +127,7 @@ def run_eda_diagnostics():
             "pm25_p95": round(float(np.percentile(df["PM25"], 95)), 2),
             "heavy_poll_pct": round(float(df["heavy_poll"].mean() * 100), 2),
         },
+        "inference_note": "ANOVA、Kruskal-Wallis 和 Mann-Whitney 的常规 p 值假设独立性，未校正同日和站内相关，只作描述性参考。",
         "spatial_heterogeneity": {
             "anova_log_pm25_F": round(float(f_stat), 3),
             "anova_log_pm25_p": float(f_p),
@@ -156,8 +150,6 @@ def run_eda_diagnostics():
         "vif_selected": vif_clean,
         "temporal_autocorrelation": {
             "city_log_pm25_acf_lag1_to_7": [round(float(x), 4) for x in acf_vals[1:8]],
-            "city_log_pm25_pacf_lag1_to_7": [round(float(x), 4) for x in pacf_vals[1:8]],
-            "ljung_box_Q": {str(int(idx)): {"stat": round(float(row["lb_stat"]), 2), "p": float(row["lb_pvalue"])} for idx, row in lb_df.iterrows()},
             "station_mean_lag1_acf": round(float(np.mean(list(station_lag1_acfs.values()))), 4),
             "station_lag1_acfs": station_lag1_acfs,
         },
@@ -168,7 +160,7 @@ def run_eda_diagnostics():
     }
 
     with open(METRICS_DIR / "02_eda_summary.json", "w", encoding="utf-8") as f:
-        json.dump(summary, f, ensure_ascii=False, indent=2)
+        json.dump(summary, f, ensure_ascii=False, indent=2, allow_nan=False)
 
     print("EDA & statistical diagnostics completed!")
     print(f"Overall PM2.5: mean={summary['overall']['pm25_mean']}, median={summary['overall']['pm25_median']}, heavy={summary['overall']['heavy_poll_pct']}%")

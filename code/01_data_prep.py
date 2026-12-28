@@ -7,7 +7,7 @@
 """
 
 import json
-import math
+from protocol import CUT, MIN_HOURS
 import zipfile
 import urllib.request
 from pathlib import Path
@@ -80,7 +80,7 @@ def mode_or_nan(series: pd.Series):
     return s.mode().iloc[0]
 
 
-def classify_aqi_grade(pm25: pd.Series) -> pd.Series:
+def classify_pm_grade(pm25: pd.Series) -> pd.Series:
     """
     依据中国《环境空气质量标准》(GB 3095-2012) 及 AQI 技术规定 (HJ 633-2012)
     将日均 PM2.5 划分为 4 级序次标签：
@@ -187,14 +187,16 @@ def build_daily_panel():
     clean = raw_daily.merge(meta_df, on="station", how="left")
     clean = clean.sort_values(["station", "date"]).reset_index(drop=True)
 
-    # 若当日有效小时数 < 6（严重缺测日），将日均 PM2.5 视作缺失以防单小时尖峰误导
+    # 低于 6 小时的浓度只对输入做因果填补。评分标签统一要求至少 20 小时。
     low_valid_mask = clean["PM25_valid_hrs"] < 6
     low_valid_days = int(low_valid_mask.sum())
+    observed = clean["PM25"].where(clean.PM25_valid_hrs >= MIN_HOURS)
+    clean["PM25_imputed"] = low_valid_mask.astype(int)
     clean.loc[low_valid_mask, "PM25"] = np.nan
 
     # 第 1 步：同日同功能区空间中位数插补（完全不涉及未来日期！）
     # 第 2 步：同日全市空间中位数插补
-    # 第 3 步：站内仅向前填充 (ffill, limit=3) + 历史同月站内中位数（仅防极端全网断电）
+    # 第 3 步仅沿站内时间轴前向传播，保留仍未解决的缺失。
     impute_cols = [
         "PM25", "PM25_max", "PM10", "SO2", "NO2", "CO", "O3",
         "TEMP", "TEMP_min", "TEMP_max", "TEMP_range", "PRES", "DEWP", "RH",
@@ -207,11 +209,7 @@ def build_daily_panel():
         city_med = clean.groupby("date")[col].transform("median")
         clean[col] = clean[col].fillna(city_med)
         clean[col] = clean.groupby("station")[col].ffill(limit=5)
-        clean[col] = clean.groupby("station")[col].bfill(limit=5)
-        st_mon_med = clean.groupby(["station", "month"])[col].transform("median")
-        clean[col] = clean[col].fillna(st_mon_med)
-
-    clean["wd_dominant"] = clean.groupby("station")["wd_dominant"].ffill().bfill()
+    clean["wd_dominant"] = clean.groupby("station")["wd_dominant"].ffill(limit=5)
 
     # 物理边界校验（如非负约束）
     for col in ["PM25", "PM25_max", "PM10", "SO2", "NO2", "CO", "O3", "RAIN", "WSPM", "wind_vec_speed"]:
@@ -219,24 +217,23 @@ def build_daily_panel():
     clean["RH"] = clean["RH"].clip(0.0, 100.0)
     clean["calm_ratio"] = clean["calm_ratio"].clip(0.0, 1.0)
 
-    # 异常值诊断记录（仅记录不暴力删除真实极端雾霾天，同时提供 99.5% 缩尾敏感性列）
-    q1, q3 = clean["PM25"].quantile(0.25), clean["PM25"].quantile(0.75)
+    # 描述统计只用有效观测。缩尾阈值在回归训练窗口内计算。
+    q1, q3 = observed.quantile([0.25, 0.75])
     iqr = q3 - q1
     iqr_upper = q3 + 1.5 * iqr
-    p995 = clean["PM25"].quantile(0.995)
-    clean["PM25_winsor995"] = clean["PM25"].clip(upper=p995)
+    p995 = observed.quantile(.995)
     outlier_summary = {
         "Q1": round(float(q1), 2),
-        "Median": round(float(clean["PM25"].median()), 2),
+        "Median": round(float(observed.median()), 2),
         "Q3": round(float(q3), 2),
         "IQR": round(float(iqr), 2),
         "IQR_upper_fence": round(float(iqr_upper), 2),
-        "count_above_IQR_fence": int((clean["PM25"] > iqr_upper).sum()),
-        "pct_above_IQR_fence": round(float((clean["PM25"] > iqr_upper).mean() * 100), 2),
+        "count_above_IQR_fence": int((observed.dropna() > iqr_upper).sum()),
+        "pct_above_IQR_fence": round(float((observed.dropna() > iqr_upper).mean() * 100), 2),
         "P99_5": round(float(p995), 2),
-        "max_PM25": round(float(clean["PM25"].max()), 2),
-        "skewness_raw_PM25": round(float(clean["PM25"].skew()), 3),
-        "skewness_log1p_PM25": round(float(np.log1p(clean["PM25"]).skew()), 3),
+        "max_PM25": round(float(observed.max()), 2),
+        "skewness_raw_PM25": round(float(observed.skew()), 3),
+        "skewness_log1p_PM25": round(float(np.log1p(observed).skew()), 3),
     }
 
     # =========================
@@ -244,8 +241,8 @@ def build_daily_panel():
     # =========================
     clean["year"] = clean["date"].dt.year
     clean["day"] = clean["date"].dt.day
-    clean["dayofyear"] = clean["date"].dt.dayofyear
-    clean["dayofweek"] = clean["date"].dt.dayofweek
+    clean["dayofyear"] = clean["date"].dt.day_of_year
+    clean["dayofweek"] = clean["date"].dt.day_of_week
     clean["is_weekend"] = (clean["dayofweek"] >= 5).astype(int)
     # 季节：春(3-5), 夏(6-8), 秋(9-11), 冬(12-2)
     season_map = {3: "Spring", 4: "Spring", 5: "Spring",
@@ -290,17 +287,18 @@ def build_daily_panel():
     clean["PM25_roll7_mean"] = grp["PM25"].transform(lambda s: s.shift(1).rolling(7, min_periods=1).mean())
     clean["PM25_diff_1d"] = clean["PM25"] - clean["PM25_lag1"]
 
-    # 次日预警目标（t -> t+1，用当日 t 的空气质量与气象预测次日 t+1 污染等级）
-    clean["PM25_next"] = grp["PM25"].shift(-1)
-    clean["log_PM25_next"] = grp["log_PM25"].shift(-1)
-    clean["aqi_grade"] = classify_aqi_grade(clean["PM25"]).astype(int)
-    clean["aqi_grade_next"] = classify_aqi_grade(clean["PM25_next"])
-    clean["heavy_poll"] = (clean["PM25"] > 150.0).astype(int)
-    clean["heavy_poll_next"] = (clean["PM25_next"] > 150.0).astype(float)
-    clean.loc[clean["PM25_next"].isna(), "heavy_poll_next"] = np.nan
-
-    # 严格按时间轴划分训练/测试集（3年训练 2013-03~2016-02，1年独立测试 2016-03~2017-02）
-    clean["split"] = np.where(clean["date"] < pd.Timestamp("2016-03-01"), "train", "test")
+    # 标签永不取输入插补值，先检验站点日历完整性。
+    if not grp.date.diff().dropna().eq(pd.Timedelta(days=1)).all():
+        raise ValueError("请先核对缺日或重复日期")
+    clean["target_date"] = grp.date.shift(-1)
+    clean["target_hours"] = grp.PM25_valid_hrs.shift(-1).astype("Int64")
+    clean["PM25_next"] = observed.groupby(clean.station).shift(-1)
+    clean["log_PM25_next"] = np.log1p(clean.PM25_next)
+    clean["grade"] = classify_pm_grade(observed)
+    clean["grade_next"] = classify_pm_grade(clean.PM25_next)
+    clean["heavy_poll"] = (observed > 150).where(observed.notna()).astype("Int64")
+    clean["heavy_poll_next"] = (clean.PM25_next > 150).where(clean.PM25_next.notna()).astype("Int64")
+    clean["split"] = np.where(clean.date < CUT, "train", "test")
 
     # 滚动时间窗折编号（4个完整观测年度：Y1:2013-03~2014-02, Y2:2014-03~2015-02, Y3:2015-03~2016-02, Y4:2016-03~2017-02）
     conditions = [
@@ -316,23 +314,23 @@ def build_daily_panel():
         "date", "obs_year", "split", "station", "zone",
         "year", "month", "day", "dayofyear", "dayofweek", "is_weekend", "season", "heating_season", "time_year",
         "sin_doy", "cos_doy", "sin_2doy", "cos_2doy",
-        "PM25", "PM25_winsor995", "log_PM25", "PM25_max", "PM10", "SO2", "NO2", "CO", "O3",
+        "PM25", "PM25_valid_hrs", "PM25_imputed", "target_date", "target_hours", "log_PM25", "PM25_max", "PM10", "SO2", "NO2", "CO", "O3",
         "TEMP", "TEMP_range", "PRES", "DEWP", "DEWP_DEP", "RH", "RAIN", "log_rain", "is_rain",
         "WSPM", "wind_u", "wind_v", "wind_vec_speed", "wind_angle_deg", "calm_ratio", "wd_dominant",
         "PRES_change_1d", "TEMP_change_1d", "RH_change_1d",
         "PM25_lag1", "PM25_lag2", "PM25_lag3", "log_PM25_lag1", "PM25_roll3_mean", "PM25_roll7_mean", "PM25_diff_1d",
-        "aqi_grade", "heavy_poll", "PM25_next", "log_PM25_next", "aqi_grade_next", "heavy_poll_next",
+        "grade", "heavy_poll", "PM25_next", "log_PM25_next", "grade_next", "heavy_poll_next",
     ]
     clean_export = clean[export_cols].copy()
     clean_export["date"] = clean_export["date"].dt.strftime("%Y-%m-%d")
-    # 合理舍入小数位以减小 CSV 体积（保留充分数值精度，同时确保 data/ 总大小 < 7 MB）
+    # 统一舍入导出，原始小时数和插补标志随表保留。
     round3_cols = ["time_year", "sin_doy", "cos_doy", "sin_2doy", "cos_2doy", "log_PM25", "log_rain", "calm_ratio", "log_PM25_lag1", "log_PM25_next"]
     for c in clean_export.select_dtypes(include=[np.floating]).columns:
         clean_export[c] = clean_export[c].round(3 if c in round3_cols else 2)
     clean_export.to_csv(DATA_DIR / "beijing_daily_modeling.csv", index=False)
 
     # 保存完整预处理摘要 JSON
-    grade_counts = clean["aqi_grade"].value_counts().sort_index().to_dict()
+    grade_counts = clean["grade"].value_counts().sort_index().to_dict()
     prep_summary = {
         "source": "UCI Beijing Multi-Site Air-Quality Dataset (CC BY 4.0)",
         "date_range": ["2013-03-01", "2017-02-28"],
@@ -342,10 +340,13 @@ def build_daily_panel():
         "train_rows": int((clean_export["split"] == "train").sum()),
         "test_rows": int((clean_export["split"] == "test").sum()),
         "low_valid_hours_replaced": low_valid_days,
+        "min_target_hours": MIN_HOURS,
+        "invalid_target_days": int(observed.isna().sum()),
+        "valid_target_days": int(observed.count()),
         "daily_missing_before": daily_missing_before,
         "daily_missing_after_core": int(clean_export[["PM25", "TEMP", "PRES", "DEWP", "RH", "WSPM", "wind_u", "wind_v"]].isna().sum().sum()),
         "outlier_summary": outlier_summary,
-        "aqi_grade_distribution": {str(k): int(v) for k, v in grade_counts.items()},
+        "grade_distribution": {str(k): int(v) for k, v in grade_counts.items()},
         "heavy_pollution_rate_pct": round(float(clean["heavy_poll"].mean() * 100), 2),
         "hourly_missing_by_station": hourly_missing_records,
         "data_files_size_mb": {
@@ -356,7 +357,7 @@ def build_daily_panel():
     prep_summary["total_data_size_mb"] = round(sum(prep_summary["data_files_size_mb"].values()), 3)
 
     with open(METRICS_DIR / "01_data_prep_summary.json", "w", encoding="utf-8") as f:
-        json.dump(prep_summary, f, ensure_ascii=False, indent=2)
+        json.dump(prep_summary, f, ensure_ascii=False, indent=2, allow_nan=False)
 
     print("Data prep completed successfully!")
     print(f"Total hourly rows processed: {total_hourly_rows:,}")

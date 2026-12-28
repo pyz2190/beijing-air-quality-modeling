@@ -1,16 +1,16 @@
 # -*- coding: utf-8 -*-
 """
 06_build_report.py
-自动生成高标准学术级《统计分析与建模》期末项目报告（Word .docx + PDF .pdf）
-所有统计数值、表格与图表均动态读取自 outputs/metrics/ 与 outputs/figures/，确保 100% 一致可复现。
+从模型输出重建课程报告，并在单独的 LibreOffice 配置目录中导出 PDF。
 """
 
 import json
 import subprocess
 from pathlib import Path
-import numpy as np
+import os
+import shutil
+import tempfile
 import pandas as pd
-import docx
 from docx import Document
 from docx.shared import Inches, Pt, RGBColor, Cm
 from docx.enum.text import WD_ALIGN_PARAGRAPH
@@ -239,13 +239,20 @@ def add_styled_table(doc, headers, rows, caption=None, col_widths=None, highligh
             r = p.add_run(str(val))
             set_run_font(r, size_pt=8.6, bold=is_hl, color=NAVY if is_hl else DARK)
 
+    for row in tbl.rows:
+        row._tr.get_or_add_trPr().append(OxmlElement("w:cantSplit"))
+        for cell in row.cells:
+            cell.paragraphs[0].paragraph_format.line_spacing = 1.0
     if col_widths:
-        for row in tbl.rows:
-            for j, w in enumerate(col_widths):
-                row.cells[j].width = Inches(w)
-
+        tbl.autofit = False
+        for j, w in enumerate(col_widths):
+            width = Inches(w*6.35/sum(col_widths))
+            tbl.columns[j].width = width
+            for cell in tbl.columns[j].cells:
+                cell.width = width
     sp = doc.add_paragraph()
-    sp.paragraph_format.space_after = Pt(5)
+    sp.paragraph_format.line_spacing = Pt(5)
+    sp.paragraph_format.space_after = Pt(0)
     return tbl
 
 
@@ -279,7 +286,6 @@ def build_report():
 
     st_stats = pd.read_csv(METRICS_DIR / "station_descriptive_stats.csv")
     reg_comp = pd.read_csv(METRICS_DIR / "regression_model_comparison.csv")
-    cv_df = pd.read_csv(METRICS_DIR / "regression_rolling_cv.csv")
     lmm_re = pd.read_csv(METRICS_DIR / "lmm_station_random_effects.csv")
     lmm_ar1 = pd.read_csv(METRICS_DIR / "lmm_ar1_coef_comparison.csv")
     ann_df = pd.read_csv(METRICS_DIR / "annual_weather_emission_decomposition.csv")
@@ -292,15 +298,17 @@ def build_report():
 
     # 页面边距与页眉页脚设置
     sec = doc.sections[0]
-    sec.top_margin = Cm(2.2)
-    sec.bottom_margin = Cm(2.2)
+    sec.page_height = Cm(29.7)
+    sec.page_width = Cm(21)
+    sec.top_margin = Cm(2)
+    sec.bottom_margin = Cm(1.9)
     sec.left_margin = Cm(2.3)
     sec.right_margin = Cm(2.3)
     sec.different_first_page_header_footer = True
 
     hdr = sec.header.paragraphs[0]
     hdr.alignment = WD_ALIGN_PARAGRAPH.RIGHT
-    rh = hdr.add_run("《统计分析与建模》2026 期末项目报告 ｜ 北京空气质量时空混合建模与“气象归一化”归因预警系统")
+    rh = hdr.add_run("《统计分析与建模》2026 期末项目报告 ｜ 北京空气质量时空建模、气象归一化与次日预警")
     set_run_font(rh, size_pt=8.2, color=SLATE)
     add_page_number_footer(sec)
 
@@ -317,21 +325,21 @@ def build_report():
     p_title.alignment = WD_ALIGN_PARAGRAPH.CENTER
     p_title.paragraph_format.space_before = Pt(18)
     p_title.paragraph_format.space_after = Pt(10)
-    rt1 = p_title.add_run("基于北京多站点观测的空气质量时空混合建模\n与“气象归一化”归因预警系统")
+    rt1 = p_title.add_run("北京多站点空气质量时空建模\n气象归一化与次日预警")
     set_run_font(rt1, size_pt=21.5, bold=True, color=NAVY)
 
     p_sub = doc.add_paragraph()
     p_sub.alignment = WD_ALIGN_PARAGRAPH.CENTER
     p_sub.paragraph_format.space_after = Pt(28)
-    rt2 = p_sub.add_run("Spatio-Temporal Mixed Modeling, Meteorological Normalisation,\nand Cost-Sensitive Ordinal Warning for Beijing PM2.5 (2013–2017)")
+    rt2 = p_sub.add_run("Spatio-Temporal Mixed Modeling, Meteorological Normalisation,\nand Next-Day Forecasts for Beijing PM2.5 (2013–2017)")
     set_run_font(rt2, size_pt=10.5, italic=True, color=SLATE)
 
     # 封面元数据表格
     cover_rows = [
-        ["项目选题领域", "环境气候统计与公共治理决策（候选方案三）"],
+        ["项目选题领域", "环境统计与公共治理决策"],
         ["开源代码仓库", "https://github.com/pyz2190/beijing-air-quality-modeling"],
-        ["数据来源与协议", "UCI Beijing Multi-Site Air-Quality Dataset (2013–2017, 12 站, CC BY 4.0, 7.93 MB)"],
-        ["核心统计模型", "回归：OLS/Ridge/LASSO → GAM(样条+风场张量积) / LMM+AR(1) / 气象归一化\n分类：Logistic/LDA/QDA → 有序逻辑回归(Brant检验) / 多项Logit / GAM-Logit / 代价敏感优化"],
+        ["数据来源与协议", "UCI Beijing Multi-Site Air-Quality Data (2013–2017, 12 站, CC BY 4.0)"],
+        ["核心统计模型", "回归：OLS/Ridge/LASSO → GAM(样条+风场张量积) / LMM+AR(1) / 气象归一化\n分类：Logistic/LDA/QDA → 有序逻辑回归(联合 Wald 检验) / 多项Logit / GAM-Logit / 代价敏感优化"],
         ["原型展示系统", "《北京空气质量时空归因与重污染推演平台》（Streamlit + Plotly GIS 交互沙盘）"],
         ["小组成员（4人）", "成员 A（数据与统计诊断）｜成员 B（核心建模与解读）｜成员 C（原型系统开发）｜成员 D（文献、报告与视频）"],
         ["提交日期", "2026 年 12 月"],
@@ -346,411 +354,157 @@ def build_report():
     gam_mae_orig = reg_comp.loc[reg_comp["model"].str.contains("GAM"), "MAE_orig"].iloc[0]
     gam_auc = bin_comp.loc[bin_comp["model"].str.contains("GAM-Logit"), "ROC_AUC"].iloc[0]
     gam_cal = bin_comp.loc[bin_comp["model"].str.contains("GAM-Logit"), "Cal_Slope"].iloc[0]
-    r5_row = cost_df[cost_df["cost_ratio_FN_to_FP"] == 5].iloc[0]
-    brant = s4["brant_parallel_lines_test"]
+    wald = s4["parallel_wald"]
+    r5 = cost_df.set_index("cost_ratio_FN_to_FP").loc[5]
+    year = ann_df.iloc[-1]
+    interval = s3["forecast_interval"]
+    coverage = interval["coverage_by_group"]
+    selected = next(row for row in s3["task_r2_nextday_forecast"] if row["selected"])
+    gam_bin = bin_comp[bin_comp.model.str.startswith("GAM-Logit")].iloc[0]
+    beta = lmm_ar1.set_index("feature").loc["time_year"]
+    stations = lmm_re.set_index("station_cn").pct_effect_vs_avg
+    diag = s3["lmm_diagnostics"]
+    ols = s3["ols_diagnostics"]
+    def title(text):
+        add_heading_styled(doc,text,1).paragraph_format.page_break_before = True
+    def section(text):
+        add_heading_styled(doc,text,2)
+    def para(text):
+        add_body_p(doc,text,indent=True)
+    def figure(num,caption,width=6.22):
+        name, = FIG_DIR.glob(f"fig{num:02d}_*.png")
+        add_figure_block(doc,name.name,f"图 {num}　{caption}",width)
+    def table(headers,rows,caption,widths=None,hi=None):
+        add_styled_table(doc,headers,rows,caption,widths,hi)
 
-    y2_e, y2_w = float(ann_df.loc[1, "emission_change_vs_Y1"]), float(ann_df.loc[1, "weather_change_vs_Y1"])
-    y3_e, y3_w = float(ann_df.loc[2, "emission_change_vs_Y1"]), float(ann_df.loc[2, "weather_change_vs_Y1"])
-    y4_e, y4_w = float(ann_df.loc[3, "emission_change_vs_Y1"]), float(ann_df.loc[3, "weather_change_vs_Y1"])
-    add_callout_box(
-        doc,
-        "📌 摘要与核心实证发现（Executive Summary）",
-        [
-            f"1. 统计痛点诊断：基于北京 12 国控监测站 420,768 小时（聚合为 17,532 站点日）观测面板，严格证伪了传统 OLS 的独立同分布与线性假设——PM2.5 呈强右偏厚尾（偏度 1.87）、12 站存在显著空间异质性（ANOVA F = 22.42, p < 10⁻⁴⁵），OLS 残差存在严重一阶正自相关（DW = 1.18, ρ̂ = 0.41, Ljung-Box p < 10⁻⁴³）。",
-            f"2. 回归与气象归一化：在零泄漏跨年度测试集（2016.03–2017.02）上，GAM（自然立方样条 + 风向风速二维张量积 + Duan Smearing 纠偏）取得最优泛化性能（原始空间 R² = {gam_r2_orig:.4f}, MAE = {gam_mae_orig:.2f} μg/m³，AIC 较 OLS 骤降 1158.9），同时显著优于黑盒随机森林（R² = 0.5615）与梯度提升树（R² = 0.5833）。通过 Monte Carlo 气象归一化剥离天气噪声后，原本不显著的观测趋势（{tr_obs['theil_sen_slope_ug_per_yr']:+.2f} μg/m³/年, p = {tr_obs['mann_kendall']['p_value']:.3f}）显现出高度显著的真实人为减排斜率（{tr_gam['theil_sen_slope_ug_per_yr']:+.2f} μg/m³/年, Mann-Kendall p = {tr_gam['mann_kendall']['p_value']:.2e}），并证实 2016–2017 年观测浓度反弹主要源于不利静稳气象扰动（{y4_w:+.2f} μg/m³）。",
-            f"3. 序次预警与代价优化：次日重污染（>150 μg/m³）二分类预警中，GAM-Logit 以 ROC-AUC = {gam_auc:.4f}、校准斜率 {gam_cal:.3f} 领先全部基准与黑盒模型；4 级序次预警中，正式 Brant 平行线检验（全局 LRT = {brant['global_lrt_stat']:.1f}, p < 10⁻²⁴⁰）发现 11/16 特征违背平行假设，遂升级为多项 Logistic（Macro-AUC = 0.7837, RPS = 0.1299）；引入非对称社会损失比 r = C_FN/C_FP = 5 后，贝叶斯最优阈值 p* = 0.167 使重污染召回率由 46.1% 跃升至 {r5_row['opt_recall']*100:.1f}%，期望社会总成本降低 {r5_row['cost_reduction_pct']:.1f}%。",
-        ],
-    )
+    add_heading_styled(doc,"摘要与研究问题",1)
+    para(f"北京 12 个监测站记录了 2013 年 3 月至 2017 年 2 月的污染物和气象条件。在 {s1['valid_target_days']:,} 个具有有效 PM2.5 日均值的站点日中，我们区分同日浓度估计、历史趋势分析和次日预报。三项任务可用的信息不同，分别报告。")
+    section("同日条件与次日预测")
+    para(f"在 2016 年 3 月至 2017 年 2 月的留出年，同日气象样条模型的 R² 为 {gam_r2_orig:.4f}，平均绝对误差为 {gam_mae_orig:.2f} μg/m³。仅使用预测日及此前数据时，验证期选出的次日浓度模型为 {interval['model']}，平均绝对误差为 {selected['MAE_orig']:.2f} μg/m³。")
+    para(f"次日 PM2.5 超过 150 μg/m³ 的 GAM-Logit 二分类 ROC-AUC 为 {gam_auc:.4f}。设一次漏报的代价为误报的 5 倍，将阈值从 0.50 降至 1/6，召回率从 {r5.default_05_recall:.1%} 提高到 {r5.opt_recall:.1%}，精确率降至 {r5.opt_precision:.1%}。按站点日计的假设损失下降 {r5.cost_reduction_pct:.2f}%。")
+    section("气象归一化与年度变化")
+    para(f"在固定全年气候分布下，GAM 归一化月均浓度的 Theil–Sen 斜率为 {tr_gam['slope']:+.2f} μg/m³/年。末年观测浓度同比增加 {year.pm25_obs_yoy:.2f} μg/m³，模型估计的天气差异为 {year.weather_yoy:+.2f} μg/m³。既有气象变量不能覆盖所有影响因素，长期浓度变化也不能直接换算为人为减排量。")
+    section("1. 数据来源与分析单位")
+    para("数据取自 UCI Beijing Multi-Site Air-Quality Data [1,9]。污染物来自监测站，气象变量由邻近气象站匹配。一个站点日在分析中占一个观测单位。各站等权汇总得到的是监测网络平均，未按人口或区域面积加权。")
+    para("依据研究期使用的 GB 3095—2012 表 4 [8]，有效日均浓度至少需要 20 个小时值。本文按 35、75、150 μg/m³ 三个断点构造四档 PM2.5 日均浓度标签，区间右闭。综合 AQI 需要同时考虑多种污染物分指数，本文没有估计综合 AQI。")
 
+    title("2. 样本筛选与站点差异")
+    miss = s1["daily_missing_before"]["PM25"]["count"]
+    wd = [r["miss_pct_wd"] for r in s1["hourly_missing_by_station"]]
+    para(f"原始数据有 {s1['total_hourly_rows']:,} 条小时记录和 {s1['total_daily_rows']:,} 个站点日。少于 6 小时的 {s1['low_valid_hours_replaced']} 个站点日中，全天缺测 {miss} 个。风向的站点小时缺失率范围为 {min(wd):.3f}%–{max(wd):.3f}%。总计 {s1['invalid_target_days']} 个站点日不足 20 小时，均排除在响应变量和评分之外。")
+    para("输入端把不足 6 小时的 PM2.5 视为缺失，依次用同日同区、同日全市中位数及站内过去最多 5 日的信息补齐。先保留原观测用于标签，再生成滞后值和前 3 日、前 7 日均值。由小时温度和露点推算相对湿度，风速按来向分解后取日均矢量。")
+    table(["站点","区域","均值","标准差","中位数","P90","超标占比"],
+          [[r.station_cn,r.zone_cn,f"{r.pm25_mean:.2f}",f"{r.pm25_sd:.2f}",f"{r.pm25_median:.2f}",f"{r.pm25_p90:.2f}",f"{r.heavy_pct:.2f}%"] for r in st_stats.itertuples()],
+          "表 1　有效站点日 PM2.5 分布（μg/m³，超标指超过 150）",[1.02,1.06,.86,.86,.86,.78,.93])
+    figure(1,"站点分布与历月季节周期。供暖季按 11 月 15 日至次年 3 月 15 日近似。",5.96)
+
+    title("2.1 共线性与时间相关")
+    para(f"供暖季日均浓度为 {s2['regime_tests']['heating_mean']:.2f} μg/m³，非供暖季为 {s2['regime_tests']['non_heating_mean']:.2f} μg/m³。供暖季与天气和季节同步变化，不能据均值差识别供暖的因果效应。逐站比较也受同日共同天气和站内持续性影响。")
+    figure(2,"训练集主回归设计的 VIF 与全期站点日秩相关矩阵")
+    para(f"VIF 比较使用相同训练样本、站点固定效应和季节谐波。去掉露点后，最大 VIF 从 {max(s2['vif_with_dewp'].values()):.2f} 降至 {max(s2['vif_selected'].values()):.2f}。气温和年周期余弦项分别为 {s2['vif_selected']['TEMP']:.2f}、{s2['vif_selected']['cos_doy']:.2f}，仍存在共线性，单个系数的方向和幅度需谨慎解释。")
+    figure(3,"有效日浓度的偏度、站内残差相关及标准误比较")
+    para(f"各站按日历日对齐，缺测日不与其前后两日拼接。OLS 的一阶残差相关均值为 {ols['Residual_ACF1_mean_station']:.3f}，LMM 经 AR(1) 变换后为 {diag['AR1_post_ACF1']:.3f}。二至七阶相关见图 3。相关减弱仍不足以认定残差为白噪声。")
+
+    title("3. 同日 PM2.5 浓度估计")
+    para(f"同日模型输入当天实测气象、日历和站点信息。分析以 3 月为年度起点，训练 {s3['sample_sizes']['train']:,} 个站点日，末年留出 {s3['sample_sizes']['test']:,} 个。以 2014 年 3 月和 2015 年 3 月为两次验证起点，在训练期逐年扩窗，预处理和正则化参数只在折内学习。")
+    para("响应为 ln(1+PM2.5)。线性模型采用站点固定效应，GAM 使用中心化自然样条、年内周期样条和二维风矢量张量积 [4]。用训练残差的指数均值作 Duan 还原校正 [5]。误差和 R² 分别在对数与浓度尺度计算。AIC 仅描述训练拟合。")
+    table(["模型","对数 R²","原尺度 R²","RMSE","MAE","训练 AIC"],
+          [[r.model.split(" (")[0],f"{r.R2_log:.4f}",f"{r.R2_orig:.4f}",f"{r.RMSE_orig:.2f}",f"{r.MAE_orig:.2f}",f"{r.AIC:.1f}" if pd.notna(r.AIC) else "—"] for r in reg_comp.itertuples()],
+          "表 2　留出年同日估计（RMSE、MAE 单位均为 μg/m³）",[2.15,.85,.95,.78,.74,.9],3)
+    figure(4,"同日模型留出年表现与训练期两折扩窗验证")
+    para(f"GAM 原尺度 R² 为 {gam_r2_orig:.4f}，MAE 为 {gam_mae_orig:.2f} μg/m³。这些数值描述同日条件拟合，不能代替次日预报结果。另以训练期 99.5% 分位数 {s3['winsor995_sensitivity']['training_cutoff']:.2f} μg/m³ 为上限做敏感性分析，时间系数相对变化 {s3['winsor995_sensitivity']['diff_pct']:.2f}%。")
+
+    title("3.1 非线性气象关联")
+    figure(5,"GAM 的中心化对数响应剖面与二维风场拟合值")
+    para("前三个剖面将基准站设为东四，其他输入固定在训练样本的参考值。曲线减去该网格上的平均对数拟合值，零点表示参考水平。阴影为基于模型协方差的点态区间，未包含变量选择及空间相关带来的不确定性。")
+    para("相对湿度和气温曲线描述同一参考条件下的模型变化。风速剖面根据训练期风速分组同步调整静风占比和矢量分量，二维图用训练集中风矢量最近的 80 条记录估计平均风速和静风比例，标量风速不低于合成矢量模长，其他项按训练记录平均预测。它们反映多变量联合变化，无法据此确定化学反应阈值或污染物来源。")
+    section("3.2 为什么还需要混合模型")
+    para("同一个站点反复观测，长期平均水平可能不同。混合模型将站点偏离作为随机截距，另拟合随机时间斜率作探索。由于所有站点可能共同受到区域气象影响，站点随机截距无法完整表示空间相关。")
+
+    title("3.3 站点效应与 AR(1) 误差校正")
+    figure(6,"混合模型的站点随机截距与地理位置。百分比按 exp(随机截距)−1 换算。")
+    para(f"控制协变量后，东四、万寿西宫和定陵的相对偏离分别为 {stations['东四']:+.2f}%、{stations['万寿西宫']:+.2f}% 和 {stations['定陵']:+.2f}%。条件 ICC 为 {diag['conditional_ICC']:.2%}，是站点截距方差占截距方差与残差方差之和的比例。剩余方差包含各类扰动，不能解释成气象贡献率。")
+    focus = lmm_ar1[lmm_ar1.feature.isin(["time_year","heating_season","RH","WSPM","wind_v","PRES","TEMP","log_rain"])]
+    table(["协变量","LMM β","标准误","AR(1) β","标准误","标准误比"],
+        [[FEAT_CN.get(r.feature,r.feature),f"{r.beta_lmm:+.4f}",f"{r.se_lmm:.4f}",f"{r.beta_lmm_ar1:+.4f}",f"{r.se_lmm_ar1:.4f}",f"{r.se_inflation_ratio:.2f}"] for r in focus.itertuples()],
+        "表 3　随机截距模型与按实际日历间隔变换后的模型",[1.84,.94,.87,.94,.87,.9])
+    para(f"AR(1) 相关参数为 {diag['AR1_rho_hat']:.3f}。校正后的时间系数为 {beta.beta_lmm_ar1:+.4f}/年，因变量在对数尺度。温度等连续气象量已标准化，时间以年计。方差分量估计触发近边界提示，模型已收敛，标准误仅作模型内比较，不据普通卡方近似推断随机斜率差异。")
+
+    title("3.4 历史气象归一化与年度分解")
+    para("回顾性分析单独使用全部四年有效记录。GAM 在浓度尺度对历史实际气象组合逐一求平均，全年基准同时平均季节项，同月基准只替换相同历月的天气。随机森林对照每月使用同一组 200 条全年联合抽样，并固定该月中点时间 [1,3]。")
+    figure(7,"全年基准下的月均趋势与保留季节性的同比三项分解")
+    table(["年度","观测 O","实际天气 F","标准天气 N","天气 F−N","残差 O−F"],
+        [[r.obs_year,*[f"{v:.2f}" for v in (r.pm25_obs,r.fitted,r.pm25_gam_seasonal_norm,r.weather,r.unexplained)]] for r in ann_df.itertuples()],
+        "表 4　同月气候基准下的年度均值与差额（μg/m³）",[1.11,.87,1.13,1.16,1.05,1.05],3)
+    para(f"末年同比变化为 {year.pm25_obs_yoy:+.3f} μg/m³，包括标准天气下预测变化 {year.pm25_gam_seasonal_norm_yoy:+.3f}、模型内天气项 {year.weather_yoy:+.3f} 及未解释残差 {year.unexplained_yoy:+.3f}。观测年均以有效站点日加权，缺测结构也会影响年际比较。")
+    para(f"原始、GAM 和 RF 月序列的年斜率分别为 {tr_obs['theil_sen_slope_ug_per_yr']:+.2f}、{tr_gam['slope']:+.2f} 和 {tr_rf['theil_sen_slope_ug_per_yr']:+.2f} μg/m³。模型对趋势大小的估计有差别。气象归一化后的浓度还会吸收未观测的变化，不能单凭它推断排放政策的净效应 [10]。")
+
+    title("3.5 趋势估计的不确定性")
+    para(f"全年气候基准下的 {tr_gam['months']} 个月均值来自同一个模型，一阶样本自相关为 {tr_gam['acf1']:.3f}，其中也可能包含长期趋势。为保留同日各站及相邻日期的依赖结构，对固定设计下的对数残差做分块野生自助法。")
+    para("按连续日历日分块，每次随机平移块边界，各块独立抽取 +1 或 −1。把整块残差同乘该符号后加回拟合值，重新估计全部系数与反变换因子，重算全年气象基准和月均序列，再取月对之间的斜率中位数。")
+    table(["块长","重复次数","2.5% 分位","97.5% 分位"],
+          [[f"{r['block_days']} 日",str(r["replicates"]),*[f"{v:+.3f}" for v in r["percentile_95"]]] for r in tr_gam["sensitivity"]],
+          "表 4a　不同块长下年斜率的条件分布（μg/m³/年）",[1,1,1.3,1.3],1)
+    para(f"主分析使用 {tr_gam['time_df']} 个时间基函数，中心化时去掉一维常数。换用 8 和 12 个基函数，斜率分别为 {tr_gam['df_sensitivity']['8']:+.3f} 和 {tr_gam['df_sensitivity']['12']:+.3f} μg/m³/年。各设定下方向一致，幅度依赖平滑设定。")
+    section("比较年度时如何选择基准")
+    para(f"以第一年为起点，末年观测变化为 {year.pm25_obs_vs_Y1:+.3f} μg/m³，天气项变化为 {year.weather_vs_Y1:+.3f} μg/m³。同比则只比较最后两年。年度表采用同月气候以保留年内季节变化，不能从去季节的月趋势斜率直接推回年度分解。")
+    para("气压日差需要前一天的记录，因此首个观测日不进入该回顾模型。区间以已观测协变量、经验气候分布和给定模型为条件，没有覆盖模型选择、未观测排放或仅有四年造成的全部不确定性。")
+
+    title("4. 次日重污染二分类")
+    auc = s4["auc_comparison"]
+    para(f"在站点当天观测完成后，估计该站次日 PM2.5 超过 150 μg/m³ 的概率。预测量包括当前和历史污染、气象与日历特征。按目标日切分，训练 {s4['train_n']:,} 个站点日，截至 {s4['train_last_target']}。留出期从 {s4['test_first_target']} 开始，共 {s4['test_n']:,} 个站点日。")
+    table(["模型","ROC-AUC","AP","Brier","校准斜率","召回率"],
+        [[r.model.split(" (")[0],f"{r.ROC_AUC:.4f}",f"{r.PR_AUC:.4f}",f"{r.Brier:.4f}",f"{r.Cal_Slope:.3f}",f"{r.Recall_05:.1%}"] for r in bin_comp.itertuples()],
+        "表 5　留出年二分类表现。AP 为平均精确率，召回率按 0.50 阈值计算。",[2.14,.95,.79,.76,.95,.81],4)
+    figure(8,"二分类模型的区分度与概率校准")
+    para(f"GAM-Logit 与普通 Logistic 的 AUC 差为 {auc['difference']:+.5f}。固定已训练模型，在留出年对两组预测按 7 日块配对重抽 {auc['replicates']:,} 次，同日站点共同保留。差值的经验 95% 区间为 [{auc['interval'][0]:+.4f}, {auc['interval'][1]:+.4f}]，跨过零，未显示稳定领先。普通 Logistic 的 AP 更高、Brier 更低。")
+    para(f"GAM-Logit 的校准斜率为 {gam_cal:.4f}，截距为 {gam_bin.Cal_Intercept:.4f}。这些数值用来评估概率质量，后续代价计算使用模型原始概率。")
+
+    title("4.1 次日浓度四档与平行线假设")
+    para("有序 Logit 对三个累积阈值施加相同的斜率。参照平行线检验的思路 [6]，分别拟合三个累积二元 Logit，联合检验两组相邻斜率差。将各模型影响函数按日合并，用 Bartlett 权重估计含跨阈值协方差的 7 日滞后 HAC 矩阵。")
+    table(["模型","准确率","宏 F1","宏 AUC","等级 MAE","RPS"],
+        [[r.model.split(" (")[0],f"{r.Accuracy:.3f}",f"{r.Macro_F1:.3f}",f"{r.Macro_AUC:.3f}",f"{r.Ordinal_MAE:.3f}",f"{r.RPS:.3f}"] for r in ord_comp.itertuples()],
+        "表 6　留出年浓度四档预测。等级 MAE 与等级概率评分 RPS 越低越好。",[2.15,.8,.75,.83,.99,.72],3)
+    figure(9,"累积阈值斜率、共同优势比与多项 Logistic 四档混淆矩阵")
+    para(f"训练集联合 Wald 统计量为 {wald['wald']:.2f}，自由度 {wald['df']}，p = {wald['p_value']:.2e}。按 5% 水平，{wald['features']} 项中有 {wald['n_raw']} 项提示斜率差异，Bonferroni 校正后为 {wald['n_adjusted']} 项。整体结果不支持平行线假设。")
+    term = ord_or.set_index("feature").loc["log_PM25"]
+    b = next(r for r in wald["per_feature"] if r["feature"]=="log_PM25")
+    para(f"当日对数浓度增加一个标准差的共同 OR 为 {term.OR_per_SD:.3f}，稳健 95% 区间为 [{term.OR_ci_low:.3f}, {term.OR_ci_high:.3f}]。三个阈值的斜率分别为 {b['beta_ge1']:.3f}、{b['beta_ge2']:.3f}、{b['beta_ge3']:.3f}，共同 OR 只作压缩描述。有序与普通多项模型均采用相同的 16 项输入，不加惩罚。")
+
+    title("4.2 不同漏报代价下的取舍")
+    para("按站点日计算，设误报代价为 1、漏报代价为 r，正确判断代价为 0。如果概率准确，发出预警的期望损失为 1−p，不预警为 rp。两者相等时得到阈值 1/(1+r)。实际计算使用完整精度，达到阈值即判为阳性 [7]。")
+    table(["r","阈值","漏报","误报","召回率","精确率","代价降幅"],
+        [[str(r.cost_ratio_FN_to_FP),f"{r.bayes_optimal_threshold:.4f}",str(r.FN),str(r.FP),f"{r.opt_recall:.2%}",f"{r.opt_precision:.2%}",f"{r.cost_reduction_pct:.2f}%"] for r in cost_df.itertuples()],
+        "表 7　基于 GAM-Logit 原始概率的留出年结果，基准阈值为 0.50",[.4,.85,.75,.75,1,1,1.1],4)
+    figure(10,"阈值变化下的召回率、精确率与加权代价")
+    default = cost_df.iloc[0]
+    para(f"r=5 时，漏报从 {default.FN} 降为 {r5.FN:.0f}，误报从 {default.FP} 升为 {r5.FP:.0f}，精确率由 {r5.default_05_precision:.2%} 降至 {r5.opt_precision:.2%}。总损失 5×漏报数+误报数从 {5*default.FN+default.FP:.0f} 降为 {5*r5.FN+r5.FP:.0f}。同日多站可能同时触发，结果不能换算为全市实际社会损失。")
+
+    title("5. 次日浓度预报与教学原型")
+    para(f"以第一年训练、第二年验证的 MAE 选择模型，前两年合计 {interval['n_fit']:,} 条重拟合。第三年 {interval['n_calibration']:,} 条样本外对数误差用于校准。模型、误差分布和分位点均在进入末年之前冻结。")
+    table(["候选模型","验证 MAE","留出 R²","留出 RMSE","留出 MAE"],
+        [[r["model"],f"{r['validation_MAE']:.2f}",f"{r['R2_orig']:.4f}",f"{r['RMSE_orig']:.2f}",f"{r['MAE_orig']:.2f}"] for r in s3["task_r2_nextday_forecast"]],
+        "表 7a　次日浓度预报，误差单位为 μg/m³",[2.13,1.03,.84,1.12,1.08],next(i for i,r in enumerate(s3["task_r2_nextday_forecast"]) if r["selected"]))
+    para("将校准误差逐个加到对数预测值上，依次还原为非负浓度。样本均值作为点预测，第 10 和 90 百分位数作为区间端点。四档概率也由这批浓度样本计数得到，超过 150 的比例即沙盘重污染概率。")
+    groups = {"all":"全部","above150":"实际超过 150","spring":"春季","summer":"夏季","autumn":"秋季","winter":"冬季"}
+    table(["目标日分组","站点日数","实测覆盖率","平均宽度"],
+        [[label,str(coverage[k]["n"]),f"{coverage[k]['coverage']:.2%}",f"{coverage[k]['mean_width']:.2f}"] for k,label in groups.items()],
+        "表 7b　留出年预测区间的实测表现，宽度单位为 μg/m³",[1.72,1.2,1.22,1.24],1)
+    para(f"实测总体覆盖率为 {coverage['all']['coverage']:.2%}，实际重污染日仅 {coverage['above150']['coverage']:.2%}。所有样本共用历史误差分布，难以适应极端条件。按实测结果分组只能用于事后诊断，未用末年重调区间。")
+    section("5.1 沙盘的使用边界")
+    para("原型提供站点、同日模型、历史归一化、二分类代价和情景模拟五个视图。沙盘以历史记录为基础，可调整部分当日输入。修改后的组合未必在现实中出现，历史覆盖率也不代表特定模拟情景的可靠性。第四个视图单独评估 GAM-Logit，不能与沙盘概率混用。结果仅供教学。")
     doc.add_page_break()
 
-    # ==========================================================
-    # 第一章：项目开源信息、问题背景与研究目标
-    # ==========================================================
-    add_heading_styled(doc, "1. 问题背景、研究目标与开源说明", level=1)
-
-    add_heading_styled(doc, "1.1 开源仓库与交付说明", level=2)
-    add_body_p(
-        doc,
-        "本项目严格遵守课程开源与合规要求，全部代码、清洗后数据（总计 7.94 MB，远低于 10 MB 上限）、图表生成脚本、Streamlit 原型系统、Agent 启动指南及项目文档均已完整开源托管于 GitHub（仓库地址：https://github.com/pyz2190/beijing-air-quality-modeling，原始数据遵循 CC BY 4.0 协议，源码采用 MIT 协议）。随项目一并提交规范化目录（data/、code/、报告 Word/PDF 与答辩 PPT），执行 python code/run_all.py 即可在 1 分钟内完整复现所有统计检验、模型指标与 10 张高分辨率图表，执行 streamlit run code/app.py 即可启动交互式原型系统。",
-        indent=True,
-    )
-
-    add_heading_styled(doc, "1.2 现实背景与核心统计痛点", level=2)
-    add_body_p(
-        doc,
-        "2013 年中国国务院正式颁布《大气污染防治行动计划》（“大气十条”），北京市密集实施煤改气/电、机动车限行与工业源治理等减排措施。然而，城市大气细颗粒物（PM2.5）观测浓度始终是“人为源排放”与“局地及区域气象扩散条件（风速、风向、相对湿度、气压场、边界层逆温）”深度耦合的产物。当某一年度或冬季观测 PM2.5 下降或反弹时，环境治理部门与公众面临两个核心科学问题：",
-        indent=True,
-    )
-    add_bullet(doc, "科学归因难题（“老天帮忙” vs “政策奏效”）：", "若仅观察原始 PM2.5 月度或年度均值，强冷空气大风年的“气象红利”与静稳高湿暖冬年的“气象拖累”会严重掩盖真实的人为减排轨迹。如何通过统计建模构造反事实“气象归一化”基准，定量剥离气象波动与人为减排贡献？")
-    add_bullet(doc, "经典回归假设违背难题：", "多站点日尺度空气质量数据同时具备四重复杂统计特征——（1）PM2.5 强右偏厚尾，简单对数变换直接指数还原会引入系统性低估；（2）12 个监测站呈嵌套层次结构，存在显著站间本底异质性；（3）气象因子与 PM2.5 呈显著非线性与二维风场交互效应；（4）空气污染受天气系统持续性影响，存在强烈一阶正自相关（ρ ≈ 0.41–0.54），直接使用普通最小二乘法（OLS）会低估参数标准误并产生虚假显著性。")
-    add_bullet(doc, "重污染应急预警与非对称决策难题：", "中国空气质量标准将日均 PM2.5 划分为优、良、轻中度、重度及以上 4 个天然有序等级。在重污染应急管理中，“漏报一次重度雾霾造成的公共健康损害（FN）”远高于“误报一次限行停产的经济成本（FP）”。默认 0.50 分类阈值会导致超半数重污染日漏报，必须结合概率校准与非对称决策理论确定最优预警阈值。")
-
-    add_heading_styled(doc, "1.3 研究目标与双任务耦合框架", level=2)
-    add_body_p(
-        doc,
-        "为避免拼凑两个孤立任务，本项目构建“连续浓度时空归因（回归线）× 次日污染等级预警（分类线）”的统一统计框架：回归线回答“历史变化中有多少是人为减排、多少是气象与空间本底所致”，分类线回答“给定当日污染状态与气象条件，次日发生各级污染及重度雾霾的校准概率与最优应急触发阈值是多少”，最终通过《北京空气质量时空归因与重污染推演平台》将两类统计模型整合为一体化的公共决策支持工具。",
-        indent=True,
-    )
-
-    # ==========================================================
-    # 第二章：数据收集、预处理与探索性假设诊断
-    # ==========================================================
-    add_heading_styled(doc, "2. 数据收集、预处理与探索性假设诊断", level=1)
-
-    add_heading_styled(doc, "2.1 数据来源与日尺度面板构建", level=2)
-    add_body_p(
-        doc,
-        "数据来源于 UCI Machine Learning Repository 公开的 Beijing Multi-Site Air-Quality Dataset（原始研究见 Zhang et al., 2017, Proceedings of the Royal Society A），涵盖 2013 年 3 月 1 日至 2017 年 2 月 28 日完整 4 个观测年度（1,461 天）、北京市 12 个国控空气质量监测站共 420,768 条小时观测记录。按地理区位与城市功能区划分为 4 类：中心城区（东四、万寿西宫、农展馆、官园、奥体中心、天坛、万柳，7 站）、城郊过渡（古城，1 站）、远郊城镇（顺义、昌平、怀柔，3 站）以及北部清洁对照背景站（定陵，1 站）。",
-        indent=True,
-    )
-    add_body_p(
-        doc,
-        "在小时聚合至 12 站点日尺度面板（17,532 站点日）的过程中，项目构造了多项大气物理衍生变量：基于 Magnus-Tetens 饱和水汽压公式由气温（TEMP）与露点温度（DEWP）反演相对湿度（RH）；将 16 方位风向与小时风速做精确气象学矢量分解，得到东西风分量 u（正值表示西风）与南北风分量 v（正值表示自华北平原南向北输送的偏南风，负值表示西伯利亚清洁干冷偏北风）；计算每日静风小时占比（WSPM ≤ 1.0 m/s 比例）作为大气静稳度代理指标，并引入气温日较差（边界层逆温代理）、24 小时气压变化（冷锋过境信号）以及北京市法定集中供暖季指示变量（11 月 15 日—次年 3 月 15 日）。最终 data/ 目录全部 CSV 总大小仅 7.93 MB，完全满足课程 ≤ 10 MB 开源规范。",
-        indent=True,
-    )
-
-    # 表 1：12 站点描述性统计
-    st_rows = []
-    for _, r in st_stats.iterrows():
-        st_rows.append([
-            f"{r['station_cn']} ({r['station']})",
-            r["zone_cn"],
-            f"{r['ring_dist_km']:.1f}",
-            f"{r['pm25_mean']:.2f} ± {r['pm25_sd']:.1f}",
-            f"{r['pm25_median']:.1f}",
-            f"{r['pm25_p90']:.1f}",
-            f"{r['heavy_pct']:.2f}%",
-            f"{r['wspm_mean']:.2f}",
-        ])
-    add_styled_table(
-        doc,
-        ["国控监测站", "功能区", "距中心(km)", "日均 PM2.5 (均值±SD)", "中位数", "P90", "重污染率", "均风速(m/s)"],
-        st_rows,
-        caption="表 1  北京市 12 个国控空气质量监测站日尺度 PM2.5 与气象描述性统计（2013.03–2017.02）",
-        col_widths=[1.45, 0.72, 0.65, 1.15, 0.58, 0.58, 0.62, 0.65],
-    )
-
-    add_heading_styled(doc, "2.2 无时间泄漏预处理、异常值策略与 VIF 共线性治理", level=2)
-    add_bullet(doc, "缺失机制诊断与零泄漏插补：", f"原始小时数据中 CO 缺失率最高（3.2%–9.1%），PM2.5 缺失率为 1.1%–2.7%，气象变量缺失率均 < 0.2%。聚合为日尺度后，核心污染物 PM2.5 仅 65 个站点日全天缺测（0.37%），另将 77 个有效小时不足 6 小时的残缺日置为缺失以防单小时尖峰误导。插补严格遵循“不触碰未来日期”原则：依次采用同日同功能区空间中位数、同日全市空间中位数以及站内短期前向填充，插补后核心变量缺失数为 0。")
-    add_bullet(doc, "极端雾霾异常值处理与对数纠偏：", f"全样本 PM2.5 均值 {s2['overall']['pm25_mean']} μg/m³、中位数 {s2['overall']['pm25_median']} μg/m³、99.5% 分位数 {s1['outlier_summary']['P99_5']} μg/m³、最高值 {s1['outlier_summary']['max_PM25']} μg/m³，高于箱线图上界（223.7 μg/m³）的样本占 5.13%。鉴于冬季重霾事件是真实大气过程而非录入错误，本项目不暴力删点，而是采用 ln(1+PM2.5) 变换将偏度由 {s1['outlier_summary']['skewness_raw_PM25']:.2f} 降至 {s1['outlier_summary']['skewness_log1p_PM25']:.2f}，在还原至原始浓度空间时采用 Duan (1983) 非参数 Smearing 因子（φ̂ = {s3['ols_diagnostics']['Smearing_factor']:.4f}）消除逆变换偏差，并补充 99.5% Winsorize 缩尾敏感性检验（核心时间趋势系数差异仅 {s3['winsor995_sensitivity']['diff_pct']:.2f}%）。")
-    add_bullet(doc, "多重共线性 VIF 诊断与特征筛选：", f"当气象变量同时纳入 TEMP、DEWP 与 RH 时，由于 RH 是气温与露点的非线性确定性函数，DEWP 的方差膨胀因子高达 VIF = {s2['vif_with_dewp']['DEWP']:.1f}（TEMP VIF = {s2['vif_with_dewp']['TEMP']:.1f}）。剔除强共线露点 DEWP 后，所有保留协变量的最大 VIF 骤降至 {max(s2['vif_selected'].values()):.2f}（均 < 10），参数估计稳定性得到根本改善。")
-    add_bullet(doc, "严格时序防泄漏切分协议：", "严禁随机划分训练/测试集。主实验采用严格时间轴划分：前 3 个完整年度（2013.03–2016.02，13,152 站点日）为训练集，末 1 个完整年度（2016.03–2017.02，4,380 站点日）为独立时间外推测试集；同时辅以 3 折滚动扩展年度时间窗交叉验证（Rolling Time-Series CV），且所有滞后特征（PM25_lag1..3、roll3/7）严格仅使用过去日期。")
-
-    add_heading_styled(doc, "2.3 探索性可视化与经典假设违背诊断", level=2)
-    add_figure_block(
-        doc,
-        "fig01_spatial_temporal_eda.png",
-        "图 1  北京 12 国控站空间异质性分布（左）与月度季节循环及集中供暖效应（右）",
-    )
-    add_body_p(
-        doc,
-        f"图 1 清晰揭示了北京 PM2.5 的双重时空结构：（1）空间上呈现显著的“南高北低、城高郊低”梯度，中心城区东四（86.22 μg/m³，重污染率 14.17%）与农展馆（84.92 μg/m³，重污染率 14.72%）较北部清洁背景站定陵（66.20 μg/m³，重污染率 9.38%）高出 30.2%，单因素方差分析 F = {s2['spatial_heterogeneity']['anova_log_pm25_F']:.2f}（p = 3.25×10⁻⁴⁶）与非参数 Kruskal-Wallis H = {s2['spatial_heterogeneity']['kruskal_pm25_H']:.1f}（p < 10⁻³⁸）均在极高置信度上拒绝各站同分布假设；（2）时间上呈现鲜明的冬高夏低周期，集中供暖季日均 PM2.5 达 {s2['regime_tests']['heating_mean']} μg/m³，较非采暖季（{s2['regime_tests']['non_heating_mean']} μg/m³）高出 +{s2['regime_tests']['heating_diff_pct']:.2f}%（Mann-Whitney U 检验 p = 1.10×10⁻¹⁹），12 月重污染天数占比超过 28%。",
-        indent=True,
-    )
-
-    add_figure_block(
-        doc,
-        "fig02_missing_vif_corr.png",
-        "图 2  气象特征多重共线性 VIF 治理前后对照（左）与污染物–气象 Spearman 秩相关矩阵（右）",
-    )
-    add_body_p(
-        doc,
-        f"图 2 展示了变量治理与物理关联特征。在气象因子中，相对湿度 RH（ρ = +0.471）、静风小时占比（ρ = +0.411）和南北风分量 wind_v（ρ = +0.346）与 PM2.5 呈显著正相关，而平均风速 WSPM（ρ = -0.449）与西风分量 wind_u（ρ = -0.295）呈显著负相关。按风向分组检验表明，偏南风主导日均 PM2.5 为 {s2['regime_tests']['south_wind_mean']} μg/m³，是偏北风主导日（{s2['regime_tests']['north_wind_mean']} μg/m³）的 {s2['regime_tests']['south_vs_north_ratio']:.2f} 倍（p < 10⁻¹⁰⁰），印证了华北平原南向区域输送与西北冷空气清除的物理机制。",
-        indent=True,
-    )
-
-    add_figure_block(
-        doc,
-        "fig03_ols_assumption_diagnostics.png",
-        "图 3  经典 OLS 假设违背诊断：偏态厚尾（左）、残差时间自相关与 AR(1) 纠偏（中）及标准误低估比例（右）",
-    )
-    add_body_p(
-        doc,
-        f"图 3 系统诊断了经典 OLS 模型的多重假设违背：即便在模型中控制了全部线性气象项、季节谐波与站点固定效应，OLS 残差仍表现出强烈的正一阶时间自相关——12 站平均 Durbin-Watson 统计量仅 {s3['ols_diagnostics']['Durbin_Watson_mean_station']:.3f}（远低于独立残差基准 2.0），站内残差 Lag-1 ACF 高达 {s3['ols_diagnostics']['Residual_ACF1_mean_station']:.3f}（Ljung-Box Q₁ = {s3['ols_diagnostics']['Ljung_Box_lag1_Q']:.2f}, p = 7.20×10⁻⁴⁴），且 Breusch-Pagan 异方差检验显著拒绝同方差（LM = {s3['ols_diagnostics']['Breusch_Pagan_LM']:.1f}, p < 10⁻¹¹⁷）。这直接驱动我们在后续建模中升级至 GAM 非线性样条、LMM 随机效应与 Prais-Winsten AR(1) 广义最小二乘误差校正。",
-        indent=True,
-    )
-
-    # ==========================================================
-    # 第三章：回归建模与“气象归一化”减排归因
-    # ==========================================================
-    add_heading_styled(doc, "3. 回归建模、优化与“气象归一化”归因分析", level=1)
-
-    add_heading_styled(doc, "3.1 三层回归模型架构与性能基准对照", level=2)
-    add_body_p(
-        doc,
-        "针对“气象与空间归因（Task R1）”核心回归任务，本项目严格搭建“课程基础统计模型 → 进阶统计模型 → 非参数黑盒树模型”三层基准对照体系：课程基准包含多元线性 OLS、L2 岭回归（RidgeCV）与 L1 套索回归（LassoCV）；进阶统计模型包含广义加性模型 GAM（对 TEMP、RH、PRES、WSPM、TEMP_range 施加自然立方样条，对 dayofyear 施加周期样条，并构造 wind_u × wind_v 二维张量积平滑曲面 te(u, v)）、线性混合效应模型 LMM（12 站点随机截距与随机时间斜率）以及 Prais-Winsten LMM + AR(1) 误差自相关校正模型；黑盒对照选取 Random Forest 与 HistGradientBoosting。全部对数空间预测均通过 Duan (1983) 非参数 Smearing 因子还原至原始 μg/m³ 尺度（在 OLS 上使原空间 MAE 由朴素指数还原的 29.36 μg/m³ 降至 27.93 μg/m³）。",
-        indent=True,
-    )
-
-    # 表 2：回归模型对比表
-    reg_rows = []
-    gam_idx = 0
-    for idx, r in reg_comp.iterrows():
-        if "GAM" in r["model"]:
-            gam_idx = idx
-        aic_str = f"{r['AIC']:.1f}" if pd.notna(r["AIC"]) else "—"
-        reg_rows.append([
-            r["model"], r["tier"],
-            f"{r['R2_log']:.4f}", f"{r['RMSE_log']:.4f}",
-            f"{r['R2_orig']:.4f}", f"{r['RMSE_orig']:.2f}", f"{r['MAE_orig']:.2f}", aic_str,
-        ])
-    add_styled_table(
-        doc,
-        ["模型名称", "模型层级", "R² (log)", "RMSE (log)", "R² (原空间)", "RMSE (μg/m³)", "MAE (μg/m³)", "AIC"],
-        reg_rows,
-        caption="表 2  三层回归模型独立时间外推测试集（2016.03–2017.02）综合性能对照",
-        col_widths=[1.65, 0.90, 0.65, 0.72, 0.72, 0.75, 0.72, 0.65],
-        highlight_row_idx=gam_idx,
-    )
-
-    add_figure_block(
-        doc,
-        "fig04_regression_benchmark.png",
-        "图 4  三层回归模型独立测试集对比（左）与 3 折滚动扩展时间窗交叉验证稳定性（右）",
-    )
-
-    add_body_p(
-        doc,
-        f"表 2 与图 4 呈现出一项极具启发意义的统计学发现：进阶统计模型 GAM（样条 + 二维风场张量积）不仅显著超越全部线性课程基准（原始空间 R² 由 OLS 的 0.6404 提升至 {gam_r2_orig:.4f}，MAE 降至 {gam_mae_orig:.2f} μg/m³，AIC 骤降 {s3['gam_aic_improvement_over_ols']:.1f} 点），而且大幅领先两类非参数黑盒树模型（Random Forest R² = 0.5615，HistGradientBoosting R² = 0.5833）！其深层统计机理在于：树模型无法对超出训练区间的连续时间变量 time_year 进行平滑线性外推，且容易在历史天气交互噪声上过拟合；而 GAM 将“参数化长期趋势”与“平滑气象非线性效应”结构化分离，从而在跨年度时间外推（3 折滚动 CV 中同样全面领先）上兼具最高精度与完全可解释性。此外，在纳入当日污染惯性与过去滞后项的次日短期预报补充实验（Task R2）中，模型原空间 MAE 可进一步压缩至 ~24 μg/m³，但严格与归因任务分离以防止滞后项吸收长期减排趋势。",
-        indent=True,
-    )
-
-    add_heading_styled(doc, "3.2 GAM 非线性气象机理与 LMM+AR(1) 时空参数解读", level=2)
-    add_figure_block(
-        doc,
-        "fig05_gam_nonlinear_wind.png",
-        "图 5  GAM 非线性偏依赖平滑样条曲线（RH、WSPM、TEMP）与二维风场张量积曲面 te(u, v)",
-    )
-    add_body_p(
-        doc,
-        "图 5 定量刻画了北京大气污染的三大非线性物理拐点：（1）相对湿度 RH 呈强烈非线性单调抬升效应，当 RH > 60% 时，水溶性二次无机气溶胶（硫酸盐、硝酸盐）发生剧烈吸湿增长与非均相液相反应，PM2.5 条件期望陡增；（2）风速 WSPM 在 < 1.5 m/s 的静稳区间维持高位污染平台，风速突破 2.5 m/s 后湍流扩散稀释效应加速释放；（3）二维风场张量积曲面 te(u, v) 直观呈现出非对称空间方向性——当风矢量位于第二象限/上方（偏南风 v > 0 且风速较弱）时，华北平原工业带污染团向北京盆地汇聚形成高值中心；当风矢量进入第四象限（西北强风 u > 0, v < -1.5 m/s）时，太行山—燕山背风坡下沉干冷气流迅速将全市浓度清除至清洁水平。",
-        indent=True,
-    )
-
-    add_figure_block(
-        doc,
-        "fig06_lmm_random_effects.png",
-        "图 6  LMM 12 个国控站点 BLUP 随机截距森林图（左）与北京市空间地理分布（右）",
-    )
-    add_body_p(
-        doc,
-        f"在线性混合效应模型（LMM）分析中，加入 12 站点随机截距使对数似然显著提升（似然比检验 LRT = {s3['lmm_diagnostics']['LRT_random_intercept_stat']:.2f}, p = 1.08×10⁻³⁵），进一步引入随机时间斜率同样通过检验（LRT = {s3['lmm_diagnostics']['LRT_random_slope_stat']:.2f}, p = 0.0022），证实不同功能区站点的长期减排速率存在统计差异。控制全部气象条件后，站间条件组内相关系数 ICC = {s3['lmm_diagnostics']['conditional_ICC']*100:.2f}%（表明日尺度总波动的 98% 以上由全市同步的大尺度天气与区域传输主导，但约 1.83% 的稳定空间截距仍对应高达 ±10% 至 -20% 的显著局地本底差异）。图 6 显示：即便处于完全相同的气象条件下，中心城区东四（+10.0%）与万寿西宫（+9.0%）的本底 PM2.5 仍显著高于全市均值，而北部清洁对照站定陵低出约 -20.5%。",
-        indent=True,
-    )
-
-    # 表 3：LMM vs LMM+AR(1) 系数与标准误校正对比（精选关键变量）
-    focus_feats = ["time_year", "heating_season", "RH", "WSPM", "wind_v", "wind_u", "calm_ratio", "PRES", "TEMP", "log_rain"]
-    sub_ar1 = lmm_ar1[lmm_ar1["feature"].isin(focus_feats)].copy()
-    ar1_rows = []
-    for _, r in sub_ar1.iterrows():
-        p_str = "< 0.001" if r["p_lmm_ar1"] < 0.001 else f"{r['p_lmm_ar1']:.4f}"
-        ar1_rows.append([
-            FEAT_CN.get(r["feature"], r["feature"]),
-            f"{r['beta_lmm']:+.4f}", f"{r['se_lmm']:.4f}",
-            f"{r['beta_lmm_ar1']:+.4f}", f"{r['se_lmm_ar1']:.4f}",
-            f"{r['se_inflation_ratio']:.2f}×", p_str,
-        ])
-    add_styled_table(
-        doc,
-        ["标准化协变量", "LMM 系数 β", "LMM 普通 SE", "LMM+AR(1) 系数 β", "AR(1) 校正 SE", "SE 放大倍数", "AR(1) p 值"],
-        ar1_rows,
-        caption="表 3  LMM 与 Prais-Winsten LMM+AR(1) 核心参数及标准误校正对比（ρ̂ = 0.410，校正后 DW = 1.865）",
-        col_widths=[1.45, 0.85, 0.85, 0.95, 0.85, 0.78, 0.72],
-    )
-    add_body_p(
-        doc,
-        f"表 3 清晰验证了时间自相关校正的必要性：通过站内 Prais-Winsten AR(1) 可行广义最小二乘变换（ρ̂ = {s3['lmm_diagnostics']['AR1_rho_hat']:.3f}），残差 Durbin-Watson 统计量由 1.179 跃升至 {s3['lmm_diagnostics']['AR1_post_DW']:.3f}（ACF₁ 降至 {s3['lmm_diagnostics']['AR1_post_ACF1']:.3f}），基本消除序列自相关。对于随时间缓慢变化的政策趋势项 time_year 与集中供暖项 heating_season，未校正模型严重低估了参数标准误（AR(1) 校正后标准误放大逾 1.3–1.6 倍），经严格校正后，长期减排斜率（β = -0.044/年, p < 0.001）依然高度显著。",
-        indent=True,
-    )
-
-    add_heading_styled(doc, "3.3 “气象归一化”核心发现：剥离老天帮忙与真实人为减排", level=2)
-    add_figure_block(
-        doc,
-        "fig07_meteorological_normalisation.png",
-        "图 7  “气象归一化”月度真实减排轨迹（左）与相对 2013–2014 基准年的年度变化归因分解（右）",
-    )
-
-    # 表 4：年度气象 vs 人为减排分解表
-    ann_rows = []
-    for _, r in ann_df.iterrows():
-        ann_rows.append([
-            r["obs_year"],
-            f"{r['pm25_obs']:.2f}",
-            f"{r['pm25_gam_seasonal_norm']:.2f}",
-            f"{r['rf_norm_pm25']:.2f}",
-            f"{r['total_change_vs_Y1']:+.2f}",
-            f"{r['emission_change_vs_Y1']:+.2f}",
-            f"{r['weather_change_vs_Y1']:+.2f}",
-        ])
-    add_styled_table(
-        doc,
-        ["观测年度", "原始观测均值", "GAM 归一化均值", "RF 归一化均值", "观测总变化", "真实人为减排贡献", "气象扰动贡献"],
-        ann_rows,
-        caption="表 4  北京市 2013–2017 年度 PM2.5 变化归因分解（单位：μg/m³，以 2013–2014 为基准年）",
-        col_widths=[0.95, 0.90, 0.95, 0.90, 0.85, 0.98, 0.92],
-        highlight_row_idx=3,
-    )
-
-    add_body_p(
-        doc,
-        f"图 7 与表 4 回答了本研究最核心的公共治理追问：若直接对原始观测月均 PM2.5 做 Theil-Sen 稳健趋势估计与 Mann-Kendall 检验，年均变化斜率为 {tr_obs['theil_sen_slope_ug_per_yr']:+.2f} μg/m³/年（95% CI [{tr_obs['ci_low']:.2f}, {tr_obs['ci_high']:.2f}], p = {tr_obs['mann_kendall']['p_value']:.3f}），在统计上并不显著——剧烈的冬夏与跨年气象波动掩盖了减排成效。参照 Grange et al. (2018, ACP) 范式执行 B = 200 次 Monte Carlo 历史气象重抽样并在原始浓度空间求期望（消除对数空间 Jensen 不等式偏移）后，GAM 气象归一化序列提取出高度显著的真实人为减排斜率：{tr_gam['theil_sen_slope_ug_per_yr']:+.2f} μg/m³/年（95% CI [{tr_gam['ci_low']:.2f}, {tr_gam['ci_high']:.2f}], Mann-Kendall Z = {tr_gam['mann_kendall']['Z']:.2f}, p = {tr_gam['mann_kendall']['p_value']:.2e}），随机森林对照模型亦证实了显著下降趋势（{tr_rf['theil_sen_slope_ug_per_yr']:+.2f} μg/m³/年, p = {tr_rf['mann_kendall']['p_value']:.4f}）。",
-        indent=True,
-    )
-    add_body_p(
-        doc,
-        f"尤为关键的是表 4 对“2016–2017 年观测浓度反弹”的定量解密：2015–2016 至 2016–2017 年度间，北京原始日均 PM2.5 由 73.04 μg/m³ 反弹至 77.94 μg/m³（+4.90 μg/m³），曾引发外界对治霾停滞的质疑。但气象归一化分解清楚表明：2014–2015 与 2015–2016 两年享受了 {y2_w:+.2f} 与 {y3_w:+.2f} μg/m³ 的有利气象红利（“老天帮忙”），而 2016–2017 年受暖冬静稳天气拖累转为 {y4_w:+.2f} μg/m³ 的不利气象正扰动（两年间气象恶化净差 {y4_w - y3_w:+.2f} μg/m³）；与此同时，2016–2017 年的真实人为排放水平仍较 2013–2014 基准年净削减 {abs(y4_e):.2f} μg/m³。这一实证结论与数据原始顶刊论文 Zhang et al. (2017, Proc. R. Soc. A) 的核心警示高度吻合。",
-        indent=True,
-    )
-
-    # ==========================================================
-    # 第四章：次日分类预警、Brant 检验与代价敏感决策
-    # ==========================================================
-    add_heading_styled(doc, "4. 次日空气质量分类预警与代价敏感决策优化", level=1)
-
-    add_heading_styled(doc, "4.1 次日重污染二分类预警（PM2.5 > 150 μg/m³）与校准评估", level=2)
-    add_body_p(
-        doc,
-        "分类主线严格使用当日 t 的可观测空气质量与气象状态预测次日 t+1 的重污染风险（测试集 2016.03–2017.02 共 4,368 个有效站点日，重污染占比 12.52%）。除常规区分度指标（ROC-AUC、PR-AUC）外，本项目严格引入医学/环境预测规范中的概率校准指标（Brier Score、逻辑校准斜率与截距，理想斜率为 1.0）以及临床/环境决策曲线分析（DCA）。",
-        indent=True,
-    )
-
-    # 表 5：二分类模型对照表
-    bin_rows = []
-    gam_b_idx = 0
-    for idx, r in bin_comp.iterrows():
-        if "GAM-Logit" in r["model"]:
-            gam_b_idx = idx
-        bin_rows.append([
-            r["model"], r["tier"],
-            f"{r['ROC_AUC']:.4f}", f"{r['PR_AUC']:.4f}",
-            f"{r['Brier']:.4f}", f"{r['Cal_Slope']:.3f}",
-            f"{r['Precision_05']:.3f}", f"{r['Recall_05']:.3f}", f"{r['F1_05']:.3f}",
-        ])
-    add_styled_table(
-        doc,
-        ["分类模型", "模型层级", "ROC-AUC", "PR-AUC", "Brier", "校准斜率", "Prec@0.5", "Rec@0.5", "F1@0.5"],
-        bin_rows,
-        caption="表 5  次日重污染（PM2.5 > 150 μg/m³）二分类预警三层基准对照",
-        col_widths=[1.48, 0.88, 0.62, 0.62, 0.58, 0.62, 0.60, 0.60, 0.58],
-        highlight_row_idx=gam_b_idx,
-    )
-
-    add_figure_block(
-        doc,
-        "fig08_binary_classification_eval.png",
-        "图 8  次日重污染预警 ROC 曲线（左）、PR 曲线（中）与 10 分位概率校准曲线（右）",
-    )
-    add_body_p(
-        doc,
-        f"表 5 与图 8 再次印证了可解释统计模型的卓越稳健性：GAM-Logit 取得了全部 7 类模型中最高的 ROC-AUC（{gam_auc:.4f}）与最接近理论理想值 1.0 的校准斜率（{gam_cal:.3f}，Brier = 0.0679），超越了 LDA（0.9112，校准斜率失真至 0.691）、QDA（0.9101，校准斜率 0.267）以及黑盒 Random Forest（0.9120，校准斜率 1.249 欠自信）与 HistGradientBoosting（0.9054，校准斜率 0.788 过自信）。准确的概率校准是后续贝叶斯代价敏感决策阈值能够有效落地的数学前提。",
-        indent=True,
-    )
-
-    add_heading_styled(doc, "4.2 4 级序次预警、Brant 平行线假设检验与模型升级", level=2)
-    add_body_p(
-        doc,
-        "依据《环境空气质量标准》(GB 3095-2012) 将次日 PM2.5 划分为优（≤35）、良（35–75）、轻中度污染（75–150）、重度及以上污染（>150）四个有序等级。我们首先拟合标准有序逻辑回归（Proportional Odds Model）定量提取各特征的累积比值比（OR），随后执行正式的 Brant 平行线（比例优势）假设检验——检验各解释变量对三个累积门槛（≥1、≥2、≥3）的对数优势斜率是否齐性。",
-        indent=True,
-    )
-
-    # 表 6：4 级序次模型对比
-    ord_rows = []
-    mn_idx = 0
-    for idx, r in ord_comp.iterrows():
-        if "多项 Logistic" in r["model"]:
-            mn_idx = idx
-        ord_rows.append([
-            r["model"], r["tier"],
-            f"{r['Accuracy']*100:.2f}%", f"{r['Macro_F1']:.4f}",
-            f"{r['Macro_AUC']:.4f}", f"{r['QWK']:.4f}",
-            f"{r['Ordinal_MAE']:.4f}", f"{r['LogLoss']:.4f}", f"{r['RPS']:.4f}",
-        ])
-    add_styled_table(
-        doc,
-        ["4 级分类模型", "模型层级", "Accuracy", "Macro-F1", "Macro-AUC", "QWK", "序次MAE", "LogLoss", "RPS"],
-        ord_rows,
-        caption="表 6  次日 4 级空气质量序次预警模型综合对比（QWK 越大越好，RPS 越小越好）",
-        col_widths=[1.48, 0.85, 0.65, 0.65, 0.68, 0.58, 0.60, 0.60, 0.56],
-        highlight_row_idx=mn_idx,
-    )
-
-    add_figure_block(
-        doc,
-        "fig09_ordinal_brant_and_or.png",
-        "图 9  有序逻辑回归核心特征比值比 OR 森林图（左）、Brant 平行线斜率漂移检验（中）与 4 级混淆矩阵（右）",
-    )
-
-    add_body_p(
-        doc,
-        f"图 9 完整展现了“假设检验驱动模型演进”的统计学闭环：（1）在有序逻辑回归的参数解读中，当日 ln(1+PM2.5) 每升高 1 SD，次日空气质量升级至更高污染等级的比值比 OR = 2.58（95% CI [2.44, 2.73]）；南北风分量 wind_v 的 OR = 1.78（南风显著推升次日污染等级），而平均风速 WSPM 的 OR = 0.58、对数降水量 OR = 0.72（大风与湿沉降显著降低污染风险）；（2）然而，正式 Brant 平行线检验以极高显著性拒绝了比例优势假设（全局 LRT = {brant['global_lrt_stat']:.2f}, df = {brant['global_lrt_df']}, p = 4.32×10⁻²⁴²），共 {brant['n_features_violated_005']}/16 个特征斜率跨门槛发生显著漂移——例如图 9(b) 显示，当日污染浓度对跃升至“重度污染（≥3）”的斜率（β = +1.81）远大于跃升至“良（≥1）”的斜率（β = +0.76），风速对压制重污染的保护作用（β = -1.25）也显著强于轻度污染区间；（3）据此将模型由受约束的有序 Logistic 升级为放宽平行线约束的多项 Logistic 与 GAM-Multinomial 后，Macro-F1 由 0.4150 跃升至 0.5092（+9.4 个百分点），Macro-AUC 达 0.7837、RPS 降至最优 0.1299，且混淆矩阵表明绝大多数误判严格集中于相邻等级，对“优”与“重度+”两端高区分度场景识别尤为精准。",
-        indent=True,
-    )
-
-    add_heading_styled(doc, "4.3 非对称代价敏感阈值优化与决策曲线分析（DCA）", level=2)
-    add_figure_block(
-        doc,
-        "fig10_cost_sensitive_dca.png",
-        "图 10  重污染预警决策曲线分析 DCA（左）与非对称代价敏感阈值优化效果（右）",
-    )
-
-    # 表 7：代价敏感阈值优化表
-    cost_rows_tbl = []
-    r5_idx = 0
-    for idx, r in cost_df.iterrows():
-        if int(r["cost_ratio_FN_to_FP"]) == 5:
-            r5_idx = idx
-        cost_rows_tbl.append([
-            f"r = {int(r['cost_ratio_FN_to_FP'])} : 1",
-            f"{r['bayes_optimal_threshold']:.3f}",
-            f"{r['default_05_recall']*100:.1f}% → {r['opt_recall']*100:.1f}%",
-            f"{r['default_05_precision']*100:.1f}% → {r['opt_precision']*100:.1f}%",
-            f"{r['default_05_cost']:.4f}",
-            f"{r['opt_cost']:.4f}",
-            f"-{r['cost_reduction_pct']:.2f}%",
-        ])
-    add_styled_table(
-        doc,
-        ["漏报/误报成本比 r", "贝叶斯最优阈值 p*", "重污染召回率变化", "预警精确率变化", "默认阈值成本", "优化后成本", "期望社会成本降幅"],
-        cost_rows_tbl,
-        caption="表 7  基于校准后 GAM-Logit 的非对称代价敏感预警阈值优化效果（测试集 2016–2017）",
-        col_widths=[1.05, 0.90, 1.15, 1.15, 0.78, 0.75, 0.85],
-        highlight_row_idx=r5_idx,
-    )
-    add_body_p(
-        doc,
-        f"图 10 与表 7 实现了统计预测向公共治理决策的关键跨越：在默认分类阈值 p = 0.50 下，虽然精确率达 66.3%，但重污染召回率仅 46.1%，意味着超过一半的极端重霾日被漏报。根据贝叶斯最小风险决策准则，当漏报重污染的健康损失为误报限行停产成本的 r 倍时，最优预警阈值为 p* = 1/(1+r)。在典型环境健康政策口径 r = 5（p* = 0.167）下，GAM-Logit 的重污染召回率大幅提升至 {r5_row['opt_recall']*100:.1f}%（+37.3 个百分点），同时单日期望社会总成本降低 {r5_row['cost_reduction_pct']:.2f}%；DCA 决策曲线进一步证实，在 5%–55% 的宽广风险阈值区间内，GAM-Logit 均能带来显著高于“全部应急”与“均不应急”策略的净社会收益。",
-        indent=True,
-    )
-
-    # ==========================================================
-    # 第五章：原型系统设计与实际应用场景
-    # ==========================================================
-    add_heading_styled(doc, "5. 交互式原型系统设计与实际应用落地", level=1)
-    add_body_p(
-        doc,
-        "为使全部统计分析与建模成果可交互、可验证、可落地，团队采用“离线预训练序列化（joblib）+ 在线轻量级公式重建（Streamlit + Plotly）”架构开发了《北京空气质量时空归因与重污染推演平台》（code/app.py），确保现场 10 分钟答辩零卡顿流畅运行。系统包含五大功能模块：",
-        indent=True,
-    )
-    add_bullet(doc, "模块 1（总览与 12 站点 GIS 空间地图）：", "以 KPI 卡片汇总全周期核心指标，并提供交互式北京市 12 国控站 GIS 地图，支持一键切换“LMM 空间随机效应偏离 (%)”、“日均 PM2.5”、“重污染率”与“站址风速”四维空间着色视图。")
-    add_bullet(doc, "模块 2（数据探索与经典假设诊断台）：", "单设统计假设检验面板，直观展示多站点时序对比、VIF 治理前后对照、Spearman 相关矩阵以及 LMM vs Prais-Winsten AR(1) 标准误低估对比表，直接回应“为何课程基准 OLS 不够用”。")
-    add_bullet(doc, "模块 3（回归建模与“气象归一化”归因看板）：", "支持一键开关对比“原始观测趋势 vs GAM 气象归一化 vs RF 气象归一化”曲线及 Theil-Sen/Mann-Kendall 检验指标，并内置交互式 GAM 平滑样条选择器与二维风场张量积等值线图。")
-    add_bullet(doc, "模块 4（次日序次预警与代价敏感决策）：", "集成 ROC/DCA 交互曲线、Brant 平行线检验结果，并首创“政策成本比滑块（r = 1~12）”，环保管理者拖动滑块即可实时查看最优触发阈值 p*、召回/精确率权衡与期望社会成本降幅。")
-    add_bullet(doc, "模块 5（极端气象重污染交互推演沙盘）：", "内置“冬季静稳高湿极端雾霾”、“强冷空气西北大风清除”等 4 套典型情景预设及 10 项气象/站点自定义滑块，点击即可实时驱动离线 GAM、短期预报模型与 GAM-Multinomial，联合输出纯气象潜在负荷、次日 PM2.5 预测区间、4 级空气质量概率柱状图以及分级应急管控建议。")
-
-    # ==========================================================
-    # 第六章：团队合作与过程管理（数据支撑）
-    # ==========================================================
     add_heading_styled(doc, "6. 团队合作与过程管理（数据支撑）", level=1)
     add_body_p(
         doc,
-        "本项目由 4 人小组协作完成，采用基于 GitHub Flow 的模块化敏捷研发与代码评审流程，全程通过 Issues 任务拆解、Pull Request 合并审查与 Milestone 阶段验收实现过程留痕。各成员角色分工与量化过程数据汇总如表 8 与表 9 所示（注：提交前小组可根据最终仓库推送记录在 GitHub Insights 页面截图核对并填入真实姓名学号）。",
+        "本项目由 4 人小组协作完成，采用基于 GitHub Flow 的模块化敏捷研发与代码评审流程，全程通过 Issues 任务拆解、Pull Request 合并审查与 Milestone 阶段验收实现过程留痕。各成员角色分工与量化过程数据汇总如表 8 与表 9 所示。",
         indent=True,
     )
 
     team_rows = [
         ["成员 A（数据与诊断负责人）", "UCI 原始数据获取与合规审计、01_data_prep.py 日尺度聚合与防泄漏插补、02_eda_diagnostics.py 空间/VIF/ACF 诊断", "9", "8", "24", "25%"],
-        ["成员 B（统计建模与解读负责人）", "03_regression_models.py（OLS/GAM/LMM+AR1/气象归一化）、04_classification_models.py（Brant检验/代价敏感优化）与参数解读", "12", "11", "34", "27%"],
+        ["成员 B（统计建模与解读负责人）", "03_regression_models.py（OLS/GAM/LMM+AR1/气象归一化）、04_classification_models.py（联合 Wald 检验/代价敏感优化）与参数解读", "12", "11", "34", "27%"],
         ["成员 C（可视化与原型系统负责人）", "05_generate_figures.py 10 张出版级图表与 app.py 5 模块 Streamlit/GIS 交互原型开发、性能压测与离线序列化", "10", "9", "28", "25%"],
         ["成员 D（文献综述、报告与视频）", "顶刊文献对标（Zhang 2017 / Grange 2018 等）、项目报告撰写、答辩 PPT 编排、5 分钟 Video Abstract 录制与仓库规范化", "8", "7", "18", "23%"],
         ["小组总计", "全周期 6 周、6 个里程碑（M1 选题 → M6 终版打包），100% 核心脚本双人 Code Review 通过", "39", "35", "104", "100%"],
@@ -766,9 +520,9 @@ def build_report():
 
     mile_rows = [
         ["第 10–11 周 (M1–M2)", "选题论证、顶刊方法论调研、UCI 12 站原始数据清洗与日尺度面板冻结（<10 MB）", "data/ 面板与数据字典、缺失/VIF 诊断报告"],
-        ["第 12–13 周 (M3–M4)", "回归三层基准 + GAM/LMM+AR(1) + 气象归一化；分类二元/4级序次 + Brant 检验 + 代价优化", "03/04 建模脚本、全套指标 JSON/CSV 与离线模型"],
-        ["第 14–15 周 (M5)", "10 张 300 DPI 图表定稿、Streamlit 原型系统联调与 4 套极端气象场景压测", "app.py 零卡顿交互平台、全部可视化图表"],
-        ["第 16 周 (M6)", "Word/PDF 项目报告、17 页答辩 PPT、5 分钟 Video Abstract 录制与 GitHub 公开打包", "最终 .zip 提交包与现场 10+5 分钟答辩"],
+        ["第 12–13 周 (M3–M4)", "回归三层基准 + GAM/LMM+AR(1) + 气象归一化；分类二元/4级序次 + 联合 Wald 检验 + 代价优化", "03/04 建模脚本、全套指标 JSON/CSV 与离线模型"],
+        ["第 14–15 周 (M5)", "10 张 300 DPI 图表定稿、Streamlit 原型系统联调与 4 套极端气象场景压测", "app.py 交互平台、全部可视化图表"],
+        ["第 16 周 (M6)", "Word/PDF 项目报告、16 页答辩 PPT、5 分钟 Video Abstract 录制与 GitHub 公开打包", "最终 .zip 提交包与现场 10+5 分钟答辩"],
     ]
     add_styled_table(
         doc,
@@ -778,37 +532,19 @@ def build_report():
         col_widths=[1.35, 3.05, 2.15],
     )
 
-    # ==========================================================
-    # 第七章：项目总结、反思改进与 AI 工具使用披露
-    # ==========================================================
-    add_heading_styled(doc, "7. 项目总结、反思改进与 AI 工具使用情况介绍", level=1)
-
-    add_heading_styled(doc, "7.1 项目总结与方法论反思", level=2)
-    add_body_p(
-        doc,
-        "本项目围绕北京 12 站点空气质量面板，完整践行了“探索诊断发现假设违背 → 针对性选择统计模型 → 严格外推对比黑盒基准 → 定量参数解读与决策落地”的现代统计建模范式。最具课程价值的方法论启示在于：在结构化时空数据与跨年度外推场景下，遵循物理与统计机理的进阶统计模型（GAM、LMM+AR(1)、GAM-Logit、多项 Logistic）不仅在参数可解释性与概率校准度上完胜黑盒机器学习（Random Forest / HistGradientBoosting），甚至在跨年预测精度上实现了反超。",
-        indent=True,
-    )
-
-    add_heading_styled(doc, "7.2 现有局限与未来改进方向", level=2)
-    add_bullet(doc, "引入高空边界层再分析气象场：", "UCI 地面站点仅包含近地面温压湿风观测，缺乏大气边界层高度（BLH）与 850 hPa 逆温梯度；未来可融合 ERA5 再分析网格数据进一步提升冬季重霾爆发拐点的解释力。")
-    add_bullet(doc, "显式空间相关矩阵与时空广义加性模型（ST-GAM）：", "当前 LMM 通过站点随机截距刻画组内相关性，尚未显式建模 12 站间的欧氏距离空间自相关（如 Matérn 协方差或空间误差结构），后续可扩展为包含经纬度二维样条与时空交互项的 ST-GAM。")
-    add_bullet(doc, "引入数值天气预报（NWP）误差传播机制：", "当前次日预警基于当日实测状态外推，若对接真实业务气象台次日预报风速/湿度，需采用蒙特卡洛误差传播评估气象预报不确定性对次日重污染概率区间的影响。")
-    add_bullet(doc, "京津冀区域联合传输建模：", "后续可扩展至包含保定、石家庄、廊坊等上游城市观测站的区域面板，结合有向图或空间滞后项定量识别外源输入与本地排放的动态占比。")
-
-    add_heading_styled(doc, "7.3 项目中 AI 工具使用情况透明披露", level=2)
-    add_body_p(
-        doc,
-        "本项目合理借助生成式 AI 辅助编程与文档排版工具提升工程效率，同时坚持“统计假设、防泄漏规范与科学结论由团队严格独立把关与复核”的原则。具体分工边界及团队独立纠偏案例如下：",
-        indent=True,
-    )
-    add_bullet(doc, "AI 辅助提效环节：", "（1）辅助生成 Matplotlib/Plotly 配色主题、中文字体兼容配置与 Streamlit 前端页面布局脚手架；（2）辅助梳理相关顶刊文献（Zhang et al. 2017、Grange et al. 2018）的方法论要点与公式排版；（3）辅助重构重复性数据表格导出与 Word/PPT 自动化脚本代码。")
-    add_bullet(doc, "团队独立统计学把关与三次关键纠偏：", "① 严格防泄漏纠偏：拒绝 AI 初稿中默认的 train_test_split 随机划分与全期均值插补，强制改为按完整观测年度的严格时间轴切分、3 折滚动时间窗 CV 及同日无未来泄漏空间插补；② 气象归一化 Jensen 不等式纠偏：团队在复核 GAM 气象归一化输出时发现对数空间求均值再指数还原导致约 18 μg/m³ 的系统性低偏，自主推导并修正为原始浓度空间的精确 Monte Carlo 期望 E[exp(η_nonmet+η_met)·φ̂]，彻底消除了尺度偏移；③ 共线性与局部共变纠偏：通过 VIF 诊断主动剔除 VIF = 127.1 的露点 DEWP，并在复核 GAM 偏依赖曲线时发现冻结风矢量单独变动 WSPM 产生的符号反转伪象，修正为物理一致的经验共变剖面。以上闭环确保了全部统计结论的严谨性与科学可信度。")
+    title("7. 研究局限与工具使用说明")
+    para("全期归一化用于描述历史，跨年预报只使用目标日前可获得的信息。只有一个末年留出窗口，换站点、年份或监测制度后需要重新评估。逐站误差可能共同波动，日期分块也无法消除所有空间依赖。")
+    para("扩大监测年度，引入独立排放清单、边界层高度与区域传输信息，有助于区分气象与其他因素。预报可在新的训练期比较按季节或预测风险分层的误差模型，再用独立年份检验极端日覆盖。")
+    section("7.1 如何核对结果")
+    para("从逐站预测明细按目标日期筛选留出年。二分类表 warning_holdout.csv 保存原始概率与真实标签，可按每个阈值重算漏报和误报。浓度表 forecast_holdout.csv 保存真实浓度、均值和区间端点，可按季节复算覆盖率。")
+    para("历史分解表中，标准天气预测加天气差及未解释残差等于实测均值。先在同一基准上计算变化，再按表格精度舍入。各年权重取决于有效站点日数，逐月权重相同的趋势分析与年度汇总应分别阅读。")
+    section("7.2 生成式 AI 工具使用说明")
+    para("项目使用生成式 AI 辅助编程、图表排版和文献梳理。本次修订也使用 Codex 检查数据切分、统计检验和原型，修改脚本、编写测试并据复算结果更新报告与演示文稿。各项分析的假设、限制及评价样本见对应章节。")
 
     # ==========================================================
     # 参考文献
     # ==========================================================
-    add_heading_styled(doc, "8. 参考文献", level=1)
+    title("8. 参考文献")
     refs = [
         "[1] Zhang, S., Guo, B., Dong, A., He, J., Xu, Z., & Chen, S. X. (2017). Cautionary tales on air-quality improvement in Beijing. Proceedings of the Royal Society A: Mathematical, Physical and Engineering Sciences, 473(2205), 20170457.",
         "[2] Liang, X., Zou, T., Guo, B., Li, S., Zhang, H., Zhang, S., Huang, H., & Chen, S. X. (2015). Assessing Beijing's PM2.5 pollution: severity, weather impact, APEC and winter heating. Proceedings of the Royal Society A, 471(2182), 20150257.",
@@ -817,7 +553,9 @@ def build_report():
         "[5] Duan, N. (1983). Smearing estimate: A nonparametric retransformation method. Journal of the American Statistical Association (JASA), 78(383), 605–610.",
         "[6] Brant, R. (1990). Assessing proportionality in the proportional odds model for ordinal logistic regression. Biometrics, 46(4), 1171–1178.",
         "[7] Vickers, A. J., & Elkin, E. B. (2006). Decision curve analysis: a novel method for evaluating prediction models. Medical Decision Making, 26(6), 565–574.",
-        "[8] 中华人民共和国环境保护部. (2012). 《环境空气质量标准》(GB 3095-2012) 与《环境空气质量指数(AQI)技术规定(试行)》(HJ 633-2012).",
+        "[8] 中华人民共和国环境保护部. (2012). 《环境空气质量标准》(GB 3095-2012) 与《环境空气质量指数（AQI）技术规定（试行）》(HJ 633-2012).",
+        "[9] Chen, S. (2017). Beijing Multi-Site Air-Quality Data. UCI Machine Learning Repository. https://doi.org/10.24432/C5RK5G",
+        "[10] Statistical and machine learning methods for evaluating trends in air quality under changing meteorological conditions. Atmospheric Chemistry and Physics, 22 (2022). https://doi.org/10.5194/acp-22-10551-2022",
     ]
     for ref in refs:
         p = doc.add_paragraph()
@@ -832,20 +570,22 @@ def build_report():
     doc.save(str(docx_path))
     print(f"Word report saved: {docx_path} ({docx_path.stat().st_size / 1024:.1f} KB)")
 
-    # 使用 LibreOffice 自动导出 PDF 版本
-    soffice = Path(r"C:\Program Files\LibreOffice\program\soffice.exe")
-    if soffice.exists():
-        print("Converting Word report to PDF via LibreOffice ...")
-        cmd = [str(soffice), "--headless", "--convert-to", "pdf", "--outdir", str(REPORT_DIR), str(docx_path)]
-        res = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="ignore")
-        pdf_path = docx_path.with_suffix(".pdf")
-        if res.returncode == 0 and pdf_path.exists():
-            print(f"PDF report saved: {pdf_path} ({pdf_path.stat().st_size / 1024:.1f} KB)")
-        else:
-            print("LibreOffice conversion warning:", res.stderr)
-    else:
-        print("LibreOffice not found; skipped PDF export.")
-
+    executable = os.environ.get("SOFFICE") or shutil.which("soffice") or shutil.which("libreoffice")
+    if not executable:
+        paths = [Path(os.getenv("ProgramFiles", "C:/Program Files"))/"LibreOffice/program/soffice.exe",
+                 Path("/Applications/LibreOffice.app/Contents/MacOS/soffice")]
+        executable = next((str(p) for p in paths if p.is_file()), None)
+    if not executable:
+        raise RuntimeError("导出 PDF 需要 LibreOffice，请安装或设置 SOFFICE 为可执行文件路径。")
+    with tempfile.TemporaryDirectory() as tmp:
+        profile = (Path(tmp).resolve()/"lo-profile").as_uri()
+        subprocess.run([executable, f"-env:UserInstallation={profile}", "--headless",
+                        "--convert-to", "pdf", "--outdir", tmp, str(docx_path)],
+                       check=True, timeout=180)
+        pdf = Path(tmp) / docx_path.with_suffix(".pdf").name
+        if not pdf.is_file() or not pdf.stat().st_size:
+            raise RuntimeError("本次运行未生成 PDF。")
+        shutil.copyfile(pdf, REPORT_DIR/pdf.name)
 
 if __name__ == "__main__":
     build_report()

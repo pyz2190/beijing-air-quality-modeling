@@ -5,21 +5,18 @@
 """
 
 import json
-import warnings
 from pathlib import Path
 import numpy as np
 import pandas as pd
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
-import matplotlib.gridspec as gridspec
 import seaborn as sns
-from statsmodels.tsa.stattools import acf
+from protocol import read_panel, valid_days
 
-warnings.filterwarnings("ignore")
 
 # 全局中文与学术风格配置
-plt.rcParams["font.sans-serif"] = ["Microsoft YaHei", "SimHei", "DejaVu Sans"]
+plt.rcParams["font.sans-serif"] = ["Microsoft YaHei", "SimHei", "Noto Sans CJK SC", "Source Han Sans SC", "PingFang SC", "DejaVu Sans"]
 plt.rcParams["axes.unicode_minus"] = False
 plt.rcParams["figure.dpi"] = 300
 plt.rcParams["savefig.dpi"] = 300
@@ -58,10 +55,10 @@ ZONE_COLORS = {
 FEAT_CN = {
     "log_PM25": "当日 ln(PM2.5)",
     "PM25_diff_1d": "日环比浓度变化",
-    "NO2": "二氧化氮 (NO₂)",
+    "NO2": "二氧化氮 (NO2)",
     "CO": "一氧化碳 (CO)",
-    "SO2": "二氧化硫 (SO₂)",
-    "O3": "臭氧 (O₃)",
+    "SO2": "二氧化硫 (SO2)",
+    "O3": "臭氧 (O3)",
     "RH": "相对湿度 (RH)",
     "WSPM": "平均风速 (WSPM)",
     "wind_v": "南北风分量 (v)",
@@ -69,7 +66,7 @@ FEAT_CN = {
     "calm_ratio": "静风小时占比",
     "TEMP": "日均气温 (TEMP)",
     "TEMP_range": "气温日较差",
-    "PRES": "海平面气压 (PRES)",
+    "PRES": "气压 (PRES)",
     "PRES_change_1d": "24h 气压变化",
     "log_rain": "对数降水量",
     "heating_season": "集中供暖季",
@@ -84,7 +81,7 @@ FEAT_CN = {
 
 
 def load_all_data():
-    df = pd.read_csv(DATA_DIR / "beijing_daily_modeling.csv", parse_dates=["date"])
+    df = valid_days(read_panel(DATA_DIR))
     meta = pd.read_csv(DATA_DIR / "stations_metadata.csv")
     df = df.merge(meta[["station", "station_cn", "zone_cn", "lat", "lon", "ring_dist_km"]], on="station", how="left")
     with open(METRICS_DIR / "01_data_prep_summary.json", encoding="utf-8") as f:
@@ -110,7 +107,7 @@ def fig01_spatial_temporal_eda(df, s2):
     ax = axes[0]
     data_list = [df.loc[df["station_cn"] == s, "PM25"].values for s in order_cn]
     bp = ax.boxplot(
-        data_list, vert=False, patch_artist=True, showfliers=False,
+        data_list, orientation="horizontal", patch_artist=True, showfliers=False,
         widths=0.58, medianprops=dict(color="white", linewidth=1.6),
         whiskerprops=dict(color="#64748B", linewidth=1.0),
         capprops=dict(color="#64748B", linewidth=1.0),
@@ -127,13 +124,14 @@ def fig01_spatial_temporal_eda(df, s2):
     ax.invert_yaxis()
     ax.set_xlabel("日均 PM2.5 浓度 (μg/m³)", fontsize=10.5, fontweight="bold")
     ax.set_title(
-        f"(a) 北京 12 个国控站空间异质性分布\nANOVA F = {s2['spatial_heterogeneity']['anova_log_pm25_F']:.2f}, p < 1e-45（呈现南高北低梯度）",
+        f"(a) 各站 PM2.5 分布与均值\n有效站点日 {s2['overall']['n_obs']:,} 个",
         fontsize=11, fontweight="bold", color=PALETTE["navy"], pad=10,
     )
     # 功能区图例
     handles = [plt.Rectangle((0, 0), 1, 1, facecolor=c, alpha=0.8, edgecolor="#1E293B", label=z) for z, c in ZONE_COLORS.items()]
+    handles.append(plt.Line2D([0], [0], color=PALETTE["navy"],linestyle="--",label="全站均值"))
     handles.append(plt.Line2D([0], [0], marker="o", color="w", markerfacecolor="#0F172A", markersize=6, label="站点均值"))
-    ax.legend(handles=handles, loc="lower right", fontsize=8.5, frameon=True, facecolor="white")
+    ax.legend(handles=handles, loc="lower center", bbox_to_anchor=(.5,-.29), ncol=3, fontsize=8.5, frameon=False)
     ax.grid(axis="x")
 
     # (b) 月度季节循环 + 采暖季阴影
@@ -145,7 +143,7 @@ def fig01_spatial_temporal_eda(df, s2):
         heavy=("heavy_poll", lambda s: s.mean() * 100),
     )
     ax2.axvspan(11, 12.4, color="#FEE2E2", alpha=0.55, label="集中供暖季 (11/15–3/15)")
-    ax2.axvspan(0.6, 3.5, color="#FEE2E2", alpha=0.55)
+    ax2.axvspan(0.6, 3.0, color="#FEE2E2", alpha=0.55)
     ax2.fill_between(mon["month"], mon["p25"], mon["p75"], color=PALETTE["sky"], alpha=0.22, label="四分位区间 (IQR)")
     ax2.plot(mon["month"], mon["mean"], marker="o", color=PALETTE["navy"], linewidth=2.2, label="月均 PM2.5")
     ax2_r = ax2.twinx()
@@ -156,7 +154,7 @@ def fig01_spatial_temporal_eda(df, s2):
     ax2.set_xticklabels([f"{m}月" for m in range(1, 13)], fontsize=9)
     ax2.set_ylabel("日均 PM2.5 浓度 (μg/m³)", fontsize=10.5, fontweight="bold", color=PALETTE["navy"])
     ax2.set_title(
-        f"(b) 月度污染周期与集中供暖效应\n采暖季均值 {s2['regime_tests']['heating_mean']} vs 非采暖季 {s2['regime_tests']['non_heating_mean']} (+{s2['regime_tests']['heating_diff_pct']}%)",
+        f"(b) 月度污染周期与采暖季均值比较\n采暖季均值 {s2['regime_tests']['heating_mean']} vs 非采暖季 {s2['regime_tests']['non_heating_mean']} (+{s2['regime_tests']['heating_diff_pct']}%)",
         fontsize=11, fontweight="bold", color=PALETTE["navy"], pad=10,
     )
     l1, lb1 = ax2.get_legend_handles_labels()
@@ -176,7 +174,7 @@ def fig02_missing_vif_corr(s2):
     ax = axes[0]
     vif_before = s2["vif_with_dewp"]
     vif_after = s2["vif_selected"]
-    keys = ["DEWP", "TEMP", "RH", "WSPM", "PRES", "calm_ratio", "wind_u", "wind_v", "TEMP_range", "log_rain", "time_year"]
+    keys = sorted(vif_before, key=vif_before.get, reverse=True)[:12]
     labels = [FEAT_CN.get(k, k) for k in keys]
     y_pos = np.arange(len(keys))
     v_b = [vif_before.get(k, 0) for k in keys]
@@ -198,7 +196,7 @@ def fig02_missing_vif_corr(s2):
     ax.set_yticklabels(labels, fontsize=9.2)
     ax.invert_yaxis()
     ax.set_xlabel("方差膨胀因子 VIF（对数坐标）", fontsize=10, fontweight="bold")
-    ax.set_title("(a) 多重共线性 VIF 诊断与特征治理\n剔除露点 DEWP 后最大 VIF 由 127.1 降至 7.15", fontsize=11, fontweight="bold", color=PALETTE["navy"], pad=10)
+    ax.set_title(f"(a) 训练集设计矩阵中 VIF 较高的变量\n剔除露点后最大 VIF 由 {max(vif_before.values()):.1f} 降至 {max(vif_after.values()):.2f}", fontsize=11, fontweight="bold", color=PALETTE["navy"])
     ax.legend(loc="lower right", fontsize=8.5, frameon=True, facecolor="white")
     ax.grid(axis="x")
 
@@ -208,7 +206,7 @@ def fig02_missing_vif_corr(s2):
     sub_cols = ["PM25", "PM10", "NO2", "SO2", "CO", "O3", "RH", "WSPM", "calm_ratio", "wind_v", "wind_u", "TEMP", "PRES"]
     sub = corr.loc[sub_cols, sub_cols]
     cn_map = {
-        "PM25": "PM2.5", "PM10": "PM10", "NO2": "NO₂", "SO2": "SO₂", "CO": "CO", "O3": "O₃",
+        "PM25": "PM2.5", "PM10": "PM10", "NO2": "NO2", "SO2": "SO2", "CO": "CO", "O3": "O3",
         "RH": "湿度RH", "WSPM": "风速", "calm_ratio": "静风比", "wind_v": "南风v", "wind_u": "西风u", "TEMP": "气温", "PRES": "气压",
     }
     sub.index = [cn_map[c] for c in sub_cols]
@@ -218,7 +216,7 @@ def fig02_missing_vif_corr(s2):
         sub, mask=mask, annot=True, fmt=".2f", cmap="RdBu_r", center=0, vmin=-1, vmax=1,
         annot_kws={"size": 7.5}, linewidths=0.4, cbar_kws={"shrink": 0.85, "label": "Spearman ρ"}, ax=ax2
     )
-    ax2.set_title("(b) 污染物与气象因子 Spearman 秩相关矩阵\n高湿 (+0.47)、静风 (+0.41)、南风 (+0.35) 显著推高 PM2.5", fontsize=11, fontweight="bold", color=PALETTE["navy"], pad=10)
+    ax2.set_title("(b) 污染物与气象因子 Spearman 秩相关矩阵\n基于有效站点日的同期关联", fontsize=11, fontweight="bold", color=PALETTE["navy"])
 
     plt.tight_layout()
     plt.savefig(FIG_DIR / "fig02_missing_vif_corr.png", bbox_inches="tight")
@@ -234,7 +232,7 @@ def fig03_ols_assumption_diagnostics(df, s1, s2, s3):
     ax.axvline(150, color="#DC2626", linestyle="--", linewidth=1.2, label="重污染阈值 (150)")
     ax.set_xlabel("日均 PM2.5 (μg/m³)", fontsize=9.5, fontweight="bold")
     ax.set_ylabel("概率密度", fontsize=9.5, fontweight="bold")
-    ax.set_title("(a) 原始 PM2.5 强右偏厚尾分布\n对数变换后偏度降至 -0.26", fontsize=10.5, fontweight="bold", color=PALETTE["navy"])
+    ax.set_title(f"(a) 有效站点日 PM2.5 分布\n对数变换后偏度为 {s1['outlier_summary']['skewness_log1p_PM25']:.2f}", fontsize=10.5, fontweight="bold", color=PALETTE["navy"])
     ax.legend(fontsize=8.2, loc="upper right")
     ax.grid(alpha=0.5)
     # 嵌入小图展示 log_PM25 近似正态
@@ -246,32 +244,16 @@ def fig03_ols_assumption_diagnostics(df, s1, s2, s3):
     # (b) 时间自相关 ACF 诊断（OLS 残差 vs AR(1) 校正后）
     ax2 = axes[1]
     lags = np.arange(1, 8)
-    raw_acf = s2["temporal_autocorrelation"]["city_log_pm25_acf_lag1_to_7"]
-    ols_acf1 = s3["ols_diagnostics"]["Residual_ACF1_mean_station"]
-    ar1_acf1 = s3["lmm_diagnostics"]["AR1_post_ACF1"]
-    # 构造 OLS 残差理论衰减曲线与 AR(1) 校正后的残差对照
-    # 直接现场重算一次训练集全市 OLS 残差 ACF 以便精确绘制 1~7 阶
-    import statsmodels.formula.api as smf
-    tr = df[df["split"] == "train"].dropna(subset=["PRES_change_1d"]).copy()
-    m = smf.ols("log_PM25 ~ time_year + sin_doy + cos_doy + heating_season + TEMP + PRES + RH + WSPM + wind_u + wind_v + calm_ratio + log_rain + C(station)", data=tr).fit()
-    tr["r"] = m.resid.values
-    city_r = tr.groupby("date")["r"].mean().sort_index().values
-    ols_acf_vals = acf(city_r, nlags=7, fft=True)[1:8]
-    rho = s3["lmm_diagnostics"]["AR1_rho_hat"]
-    ar1_r = city_r[1:] - rho * city_r[:-1]
-    ar1_acf_vals = acf(ar1_r, nlags=7, fft=True)[1:8]
-
+    ols_acf_vals = s3["ols_diagnostics"]["station_acf"]
+    ar1_acf_vals = s3["lmm_diagnostics"]["station_acf"]
     w = 0.34
     ax2.bar(lags - w / 2, ols_acf_vals, width=w, color=PALETTE["coral"], alpha=0.85, label=f"OLS 残差 (DW={s3['ols_diagnostics']['Durbin_Watson_mean_station']:.2f})")
     ax2.bar(lags + w / 2, ar1_acf_vals, width=w, color=PALETTE["teal"], alpha=0.88, label=f"LMM+AR(1) 残差 (DW={s3['lmm_diagnostics']['AR1_post_DW']:.2f})")
-    ci_bound = 1.96 / np.sqrt(len(city_r))
-    ax2.axhline(ci_bound, color="#64748B", linestyle="--", linewidth=1.0, label="95% 白噪声边界")
-    ax2.axhline(-ci_bound, color="#64748B", linestyle="--", linewidth=1.0)
     ax2.axhline(0, color="#1E293B", linewidth=0.7)
     ax2.set_xticks(lags)
     ax2.set_xlabel("滞后阶数 (天)", fontsize=9.5, fontweight="bold")
     ax2.set_ylabel("残差自相关系数 ACF", fontsize=9.5, fontweight="bold")
-    ax2.set_title("(b) 残差时间自相关检验与 AR(1) 纠偏\nOLS 残差存在显著正自相关，AR(1) 后回归白噪声", fontsize=10.5, fontweight="bold", color=PALETTE["navy"])
+    ax2.set_title("(b) 按日历滞后计算的站内残差自相关\n各站等权平均，跳过缺失日", fontsize=10.5, fontweight="bold", color=PALETTE["navy"])
     ax2.legend(fontsize=8.0, loc="upper right")
     ax2.grid(axis="y")
 
@@ -292,7 +274,7 @@ def fig03_ols_assumption_diagnostics(df, s1, s2, s3):
     ax3.set_xlim(0.7, max(sub_c["se_inflation_ratio"]) + 0.35)
     ax3.set_xlabel("AR(1) 校正后标准误 / 普通 LMM 标准误", fontsize=9.2, fontweight="bold")
     ax3.set_title(
-        f"(c) 忽略时序自相关导致的参数标准误低估\nAR(1) 校正后平均 SE 扩大 {s3['lmm_diagnostics']['mean_SE_inflation_ratio']:.2f} 倍",
+        f"(c) AR(1) 校正前后模型标准误比较\nAR(1) 校正后平均 SE 扩大 {s3['lmm_diagnostics']['mean_SE_inflation_ratio']:.2f} 倍",
         fontsize=10.5, fontweight="bold", color=PALETTE["navy"],
     )
     ax3.grid(axis="x")
@@ -318,14 +300,14 @@ def fig04_regression_benchmark(s3):
     ax.set_yticks(y_p)
     ax.set_yticklabels(reg_df["model"], fontsize=9.5)
     ax.invert_yaxis()
-    ax.set_xlim(0, reg_df["R2_log"].max() + 0.22)
+    ax.set_xlim(0, reg_df["R2_log"].max() + 0.32)
     ax.set_xlabel("测试集对数空间判定系数 R² (2016.03–2017.02)", fontsize=10, fontweight="bold")
-    ax.set_title("(a) 三层回归模型基准对照（气象归因任务）\nGAM 非线性样条+风场张量积显著超越线性基准", fontsize=11, fontweight="bold", color=PALETTE["navy"], pad=10)
+    ax.set_title("(a) 同日估计的对数 R² 与浓度尺度 MAE\n按相同有效观测评估同日条件估计", fontsize=11, fontweight="bold", color=PALETTE["navy"], pad=10)
     handles = [plt.Rectangle((0, 0), 1, 1, facecolor=c, edgecolor="#1E293B", label=k) for k, c in tier_color.items()]
-    ax.legend(handles=handles, loc="lower right", fontsize=8.5, frameon=True, facecolor="white")
+    ax.legend(handles=handles, loc="lower center", bbox_to_anchor=(.5,-.29), ncol=3, fontsize=8.5, frameon=False)
     ax.grid(axis="x")
 
-    # (b) 3 折滚动时间窗 CV 稳定性
+    # (b) 2 折滚动时间窗 CV 稳定性
     ax2 = axes[1]
     x = np.arange(len(cv_df))
     w = 0.25
@@ -337,11 +319,11 @@ def fig04_regression_benchmark(s3):
         ax2.text(i, cv_df.loc[i, "GAM_R2_log"] + 0.01, f"{cv_df.loc[i, 'GAM_R2_log']:.3f}", ha="center", fontsize=8, fontweight="bold", color=PALETTE["teal"])
         ax2.text(i + w, cv_df.loc[i, "HGBR_R2_log"] + 0.01, f"{cv_df.loc[i, 'HGBR_R2_log']:.3f}", ha="center", fontsize=8)
     ax2.set_xticks(x)
-    ax2.set_xticklabels(["Fold 1\n(验证 14–15)", "Fold 2\n(验证 15–16)", "Fold 3\n(验证 16–17)"], fontsize=9.2)
+    ax2.set_xticklabels(cv_df["fold"],fontsize=9.2)
     ax2.set_ylim(0, max(cv_df["HGBR_R2_log"].max(), cv_df["GAM_R2_log"].max()) + 0.12)
     ax2.set_ylabel("验证集对数空间 R²", fontsize=10, fontweight="bold")
-    ax2.set_title("(b) 严格滚动时间窗交叉验证稳定性\nGAM 在全部 3 个独立年度均稳定优于 OLS", fontsize=11, fontweight="bold", color=PALETTE["navy"], pad=10)
-    ax2.legend(loc="upper right", fontsize=8.5, frameon=True, facecolor="white")
+    ax2.set_title("(b) 严格滚动时间窗交叉验证稳定性\n只在前三年内做两折扩展窗验证", fontsize=11, fontweight="bold", color=PALETTE["navy"], pad=10)
+    ax2.legend(loc="lower center", bbox_to_anchor=(.5,-.29), ncol=3, fontsize=8, frameon=False)
     ax2.grid(axis="y")
 
     plt.tight_layout()
@@ -355,9 +337,9 @@ def fig05_gam_nonlinear_wind(s3):
 
     fig, axes = plt.subplots(2, 2, figsize=(13.2, 9.2))
     panels = [
-        ("RH", "相对湿度 RH (%)", "(a) 相对湿度非线性吸湿增长效应（>60% 急剧抬升）", PALETTE["coral"]),
-        ("WSPM", "日均风速 WSPM (m/s)", "(b) 风速非线性扩散稀释效应（<1.5 m/s 静稳高危）", PALETTE["teal"]),
-        ("TEMP", "日均气温 TEMP (°C)", "(c) 气温非线性效应（冬季逆温与夏季二次生成双峰）", PALETTE["sky"]),
+        ("RH", "相对湿度 RH (%)", "(a) 相对湿度与拟合浓度的关联", PALETTE["coral"]),
+        ("WSPM", "日均风速 WSPM (m/s)", "(b) 风速与风场协同变化的拟合剖面", PALETTE["teal"]),
+        ("TEMP", "日均气温 TEMP (°C)", "(c) 温度与拟合浓度的关联", PALETTE["sky"]),
     ]
     for ax, (key, xlabel, title, col) in zip([axes[0, 0], axes[0, 1], axes[1, 0]], panels):
         c = curves[key]
@@ -365,8 +347,8 @@ def fig05_gam_nonlinear_wind(s3):
         eff = np.array(c["effect_log"])
         lo = np.array(c["ci_low_log"])
         hi = np.array(c["ci_high_log"])
-        ax.fill_between(x, lo, hi, color=col, alpha=0.22, label="95% 置信带")
-        ax.plot(x, eff, color=col, linewidth=2.4, label="GAM 偏依赖样条 s(x)")
+        ax.fill_between(x, lo, hi, color=col, alpha=0.22, label="模型点态 95% 区间")
+        ax.plot(x, eff, color=col, linewidth=2.4, label="GAM 条件剖面")
         ax.axhline(0, color="#64748B", linestyle="--", linewidth=1.0)
         ax.set_xlabel(xlabel, fontsize=10, fontweight="bold")
         ax.set_ylabel("对 ln(1+PM2.5) 的偏效应", fontsize=10, fontweight="bold")
@@ -380,19 +362,15 @@ def fig05_gam_nonlinear_wind(s3):
     v = np.array(surf["v_grid"])
     z = np.array(surf["pm25_grid"])
     cf = ax4.contourf(u, v, z, levels=16, cmap="YlOrRd")
-    cs = ax4.contour(u, v, z, levels=[40, 75, 115, 150], colors="#1E293B", linewidths=0.9, linestyles="--")
+    cs = ax4.contour(u, v, z, levels=5, colors="#1E293B", linewidths=0.9, linestyles="--")
     ax4.clabel(cs, inline=True, fontsize=8, fmt="%.0f")
     ax4.axhline(0, color="white", linewidth=0.9, linestyle=":")
     ax4.axvline(0, color="white", linewidth=0.9, linestyle=":")
     cb = plt.colorbar(cf, ax=ax4, shrink=0.92)
-    cb.set_label("条件期望 PM2.5 (μg/m³)", fontsize=9.5, fontweight="bold")
-    ax4.annotate("西北强风区\n(清洁清除)", xy=(u.max() * 0.55, v.min() * 0.65), color="#0F172A", fontsize=9, fontweight="bold",
-                 bbox=dict(boxstyle="round,pad=0.25", fc="white", alpha=0.82))
-    ax4.annotate("弱风/偏南风输送区\n(华北平原汇聚高污染)", xy=(u.min() * 0.55, v.max() * 0.55), color="#7F1D1D", fontsize=9, fontweight="bold",
-                 bbox=dict(boxstyle="round,pad=0.25", fc="white", alpha=0.85))
+    cb.set_label("平均预测 PM2.5 (μg/m³)", fontsize=9.5, fontweight="bold")
     ax4.set_xlabel("东西风矢量 u (m/s, 正=西风)", fontsize=10, fontweight="bold")
-    ax4.set_ylabel("南北风矢量 v (m/s, 正=南风输送 / 负=北风清除)", fontsize=10, fontweight="bold")
-    ax4.set_title("(d) “风向 × 风速”二维张量积平滑曲面 te(u, v)", fontsize=10.5, fontweight="bold", color=PALETTE["navy"])
+    ax4.set_ylabel("南北风矢量 v (m/s, 正=南风 / 负=北风)", fontsize=10, fontweight="bold")
+    ax4.set_title("(d) 其他变量按训练集平均的风场预测曲面", fontsize=10.5, fontweight="bold", color=PALETTE["navy"])
 
     plt.tight_layout()
     plt.savefig(FIG_DIR / "fig05_gam_nonlinear_wind.png", bbox_inches="tight")
@@ -414,17 +392,17 @@ def fig06_lmm_random_effects(s3):
             xerr=[[(np.exp(r["random_intercept"]) - np.exp(r["ci_low"])) * 100], [(np.exp(r["ci_high"]) - np.exp(r["random_intercept"])) * 100]],
             fmt="o", color=c, ecolor=c, elinewidth=2.0, capsize=3.5, markersize=7,
         )
-        offset = 1.6 if r["pct_effect_vs_avg"] >= 0 else -1.6
+        offset = (np.exp(r["ci_high"])-1)*100+0.8 if r["pct_effect_vs_avg"] >= 0 else (np.exp(r["ci_low"])-1)*100-0.8
         ha = "left" if r["pct_effect_vs_avg"] >= 0 else "right"
-        ax.text(r["pct_effect_vs_avg"] + offset, i, f"{r['pct_effect_vs_avg']:+.1f}%", va="center", ha=ha, fontsize=8.5, fontweight="bold", color=c)
+        ax.text(offset, i, f"{r['pct_effect_vs_avg']:+.1f}%", va="center", ha=ha, fontsize=8.5, fontweight="bold", color=c)
     ax.axvline(0, color="#1E293B", linestyle="--", linewidth=1.2)
     ax.set_yticks(y_p)
     ax.set_yticklabels([f"{r['station_cn']} ({r['zone_cn']})" for _, r in re_df.iterrows()], fontsize=9.2)
     ax.invert_yaxis()
     ax.set_xlim(re_df["pct_effect_vs_avg"].min() - 10, re_df["pct_effect_vs_avg"].max() + 10)
-    ax.set_xlabel("控制气象后相对全市均值的本底浓度偏离 (%)", fontsize=10, fontweight="bold")
+    ax.set_xlabel("站点随机截距折算的相对偏离 (%)", fontsize=10, fontweight="bold")
     ax.set_title(
-        f"(a) LMM 12 站点 BLUP 随机截距及 95% 置信区间\nLRT χ² = {s3['lmm_diagnostics']['LRT_random_intercept_stat']:.1f} (p < 1e-10), 条件 ICC = {s3['lmm_diagnostics']['conditional_ICC']*100:.2f}%",
+        f"(a) LMM 站点随机截距及模型条件区间\n条件 ICC = {s3['lmm_diagnostics']['conditional_ICC']*100:.2f}%",
         fontsize=10.8, fontweight="bold", color=PALETTE["navy"], pad=10,
     )
     ax.grid(axis="x")
@@ -437,29 +415,24 @@ def fig06_lmm_random_effects(s3):
         s=220, edgecolor="#0F172A", linewidth=1.1, zorder=5,
         vmin=-25, vmax=20,
     )
+    # 用点数标注偏移，避免城区标签与点位相互遮挡。
+    offsets = {"Guanyuan":(-34,1), "Wanshouxigong":(-34,-19), "Tiantan":(25,-18),
+               "Dongsi":(43,16), "Nongzhanguan":(50,-5), "Wanliu":(-29,20),
+               "Aotizhongxin":(3,36), "Gucheng":(0,21), "Changping":(-26,3)}
     for _, r in re_df.iterrows():
-        dx, dy = 0.012, 0.008
-        if r["station"] in ["Guanyuan", "Wanshouxigong"]:
-            dx, dy = -0.055, -0.022
-        elif r["station"] == "Tiantan":
-            dx, dy = 0.012, -0.022
-        elif r["station"] == "Dongsi":
-            dx, dy = 0.015, 0.002
-        elif r["station"] == "Changping":
-            dx, dy = -0.052, -0.018
         ax2.annotate(
             f"{r['station_cn']}\n({r['pct_effect_vs_avg']:+.1f}%)",
-            xy=(r["lon"], r["lat"]), xytext=(r["lon"] + dx, r["lat"] + dy),
-            fontsize=8.2, fontweight="bold", color="#0F172A",
-            arrowprops=dict(arrowstyle="-", color="#94A3B8", lw=0.7),
+            xy=(r.lon,r.lat), xytext=offsets.get(r.station,(24,15)), textcoords="offset points",
+            ha="center",va="center", fontsize=8.2, fontweight="bold", color="#0F172A",
+            arrowprops=dict(arrowstyle="-", color="#64748B", lw=0.7,shrinkB=8),zorder=6,
         )
     cb = plt.colorbar(sc, ax=ax2, shrink=0.9)
     cb.set_label("空间随机效应偏离 (%)", fontsize=9.5, fontweight="bold")
     ax2.set_xlim(116.10, 116.78)
-    ax2.set_ylim(39.81, 40.40)
+    ax2.set_ylim(39.79, 40.40)
     ax2.set_xlabel("经度 (°E)", fontsize=10, fontweight="bold")
     ax2.set_ylabel("纬度 (°N)", fontsize=10, fontweight="bold")
-    ax2.set_title("(b) 北京 12 国控站地理空间效应分布\n北部山区清洁背景 (-20%) vs 南部中心城区 (+10%)", fontsize=10.8, fontweight="bold", color=PALETTE["navy"], pad=10)
+    ax2.set_title("(b) 站点随机效应的空间分布\n在相同协变量下比较站点差异",fontsize=10.8,fontweight="bold",color=PALETTE["navy"])
     ax2.grid(True)
 
     plt.tight_layout()
@@ -473,55 +446,37 @@ def fig07_meteorological_normalisation(s3):
 
     fig, axes = plt.subplots(1, 2, figsize=(14.2, 5.4), gridspec_kw={"width_ratios": [1.38, 1.0]})
 
-    # (a) 月度原始观测 vs 气象归一化真实减排趋势
+    # (a) 月度原始观测 vs 气象归一化趋势
     ax = axes[0]
     x = np.arange(len(mon))
     ax.plot(x, mon["pm25_obs"], color="#94A3B8", linewidth=1.4, marker="o", markersize=3.2, alpha=0.85, label="原始观测月均 PM2.5")
     ax.plot(x, mon["pm25_gam_norm"], color=PALETTE["navy"], linewidth=2.6, label="GAM 气象归一化趋势（剥离天气与季节）")
     ax.plot(x, mon["rf_norm_pm25"], color=PALETTE["teal"], linewidth=2.0, linestyle="--", label="RF 气象归一化趋势（Grange 2018 对照）")
 
-    # 标注 Theil-Sen 斜率与 Mann-Kendall 检验结果
-    tr_obs = s3["meteorological_normalisation_trends"]["observed"]
-    tr_gam = s3["meteorological_normalisation_trends"]["gam_normalised"]
-    tr_rf = s3["meteorological_normalisation_trends"]["rf_normalised"]
-    info_txt = (
-        f"Theil-Sen 稳健年均斜率 (Mann-Kendall 检验):\n"
-        f"• 原始观测: {tr_obs['theil_sen_slope_ug_per_yr']:+.2f} μg/m³/年 (p={tr_obs['mann_kendall']['p_value']:.3f})\n"
-        f"• GAM 归一化: {tr_gam['theil_sen_slope_ug_per_yr']:+.2f} μg/m³/年 (p={tr_gam['mann_kendall']['p_value']:.2e})\n"
-        f"• RF  归一化: {tr_rf['theil_sen_slope_ug_per_yr']:+.2f} μg/m³/年 (p={tr_rf['mann_kendall']['p_value']:.2e})"
-    )
-    ax.text(
-        0.02, 0.97, info_txt, transform=ax.transAxes, va="top", ha="left",
-        fontsize=8.4, bbox=dict(boxstyle="round,pad=0.45", fc="white", ec=PALETTE["navy"], alpha=0.92),
-    )
+    tr = s3["meteorological_normalisation_trends"]
+    slopes = [tr[k]["theil_sen_slope_ug_per_yr"] for k in ("observed","gam_normalised","rf_normalised")]
     tick_idx = np.arange(0, len(mon), 6)
     ax.set_xticks(tick_idx)
     ax.set_xticklabels(mon.loc[tick_idx, "ym"], rotation=25, fontsize=8.8)
     ax.set_ylabel("全市平均 PM2.5 浓度 (μg/m³)", fontsize=10.5, fontweight="bold")
-    ax.set_title("(a) “气象归一化”剥离天气噪声后的真实人为减排轨迹 (2013.03–2017.02)", fontsize=11, fontweight="bold", color=PALETTE["navy"], pad=10)
+    ax.set_title("(a) 月均浓度与全年气候基准下的归一化趋势\n年斜率（μg/m³）  观测 %+.2f    GAM %+.2f    RF %+.2f" % tuple(slopes),fontsize=10.8,fontweight="bold",color=PALETTE["navy"])
     ax.legend(loc="lower left", fontsize=8.4, frameon=True, facecolor="white")
     ax.grid(True)
 
-    # (b) 相对 2013-2014 基准年的年度变化归因分解
     ax2 = axes[1]
-    sub_a = ann.iloc[1:].reset_index(drop=True)
+    sub_a = ann.iloc[1:]
     xa = np.arange(len(sub_a))
-    w = 0.26
-    ax2.bar(xa - w, sub_a["total_change_vs_Y1"], width=w, color=PALETTE["navy"], alpha=0.88, label="观测总变化 (相对 13–14)")
-    ax2.bar(xa, sub_a["emission_change_vs_Y1"], width=w, color=PALETTE["teal"], alpha=0.9, label="真实人为减排贡献")
-    ax2.bar(xa + w, sub_a["weather_change_vs_Y1"], width=w, color=PALETTE["coral"], alpha=0.85, label="气象异常扰动贡献")
-    ax2.axhline(0, color="#0F172A", linewidth=1.0)
-    for i, r in sub_a.iterrows():
-        for dx, col_name, txt_c in [(-w, "total_change_vs_Y1", PALETTE["navy"]), (0, "emission_change_vs_Y1", PALETTE["teal"]), (w, "weather_change_vs_Y1", PALETTE["coral"])]:
-            val = r[col_name]
-            va = "bottom" if val >= 0 else "top"
-            off = 0.5 if val >= 0 else -0.6
-            ax2.text(i + dx, val + off, f"{val:+.1f}", ha="center", va=va, fontsize=8.2, fontweight="bold", color=txt_c)
-    ax2.set_xticks(xa)
-    ax2.set_xticklabels([f"{y}\n(观测 {o:.1f})" for y, o in zip(sub_a["obs_year"], sub_a["pm25_obs"])], fontsize=9)
-    ax2.set_ylabel("相对 2013–2014 基准年的变化量 (μg/m³)", fontsize=10, fontweight="bold")
-    ax2.set_title("(b) 空气质量改善归因分解：人为减排 vs 气象扰动\n揭示 2016–2017 不利静稳气象掩盖了部分真实减排", fontsize=11, fontweight="bold", color=PALETTE["navy"], pad=10)
-    ax2.legend(loc="lower left", fontsize=8.4, frameon=True, facecolor="white")
+    for j,(col,label,color) in enumerate([("pm25_obs","观测总变化","navy"),
+        ("pm25_gam_seasonal_norm","同月标准天气预测","teal"),
+        ("weather","天气项","coral"),("unexplained","残差项","slate")]):
+        bars = ax2.bar(xa + (j-1.5)*.23, sub_a[col+"_yoy"], width=.21, color=PALETTE[color], label=label)
+        ax2.bar_label(bars, fmt="%+.1f",fontsize=8,padding=3)
+    ax2.axhline(0,color="#0F172A",lw=.8)
+    ax2.set_xticks(xa,sub_a.obs_year)
+    ax2.margins(y=.26)
+    ax2.set_ylabel("与上一观测年度相比的变化量 (μg/m³)")
+    ax2.set_title("(b) 年均浓度同比变化\n标准天气预测、天气项与未解释残差之和",fontsize=10.8,fontweight="bold",color=PALETTE["navy"])
+    ax2.legend(loc="lower right",fontsize=8)
     ax2.grid(axis="y")
 
     plt.tight_layout()
@@ -586,7 +541,7 @@ def fig08_binary_classification_eval(s4):
     ax2.axhline(s4["test_heavy_rate_pct"] / 100.0, color="#94A3B8", linestyle=":", linewidth=1.1, label=f"基线重污染率 ({s4['test_heavy_rate_pct']:.1f}%)")
     ax2.set_xlabel("召回率 (Recall)", fontsize=9.8, fontweight="bold")
     ax2.set_ylabel("精确率 (Precision)", fontsize=9.8, fontweight="bold")
-    ax2.set_title("(b) 精确率–召回率曲线 (PR-AUC)", fontsize=10.8, fontweight="bold", color=PALETTE["navy"])
+    ax2.set_title("(b) 精确率–召回率曲线 (AP)", fontsize=10.8, fontweight="bold", color=PALETTE["navy"])
     ax2.legend(loc="upper right", fontsize=8.0, frameon=True, facecolor="white")
     ax2.grid(True)
 
@@ -602,7 +557,7 @@ def fig08_binary_classification_eval(s4):
         )
     ax3.set_xlabel("预测重污染概率", fontsize=9.8, fontweight="bold")
     ax3.set_ylabel("实际观测重污染频率", fontsize=9.8, fontweight="bold")
-    ax3.set_title("(c) 预测概率校准曲线 (10 分位)\nGAM-Logit 与黑盒精度相当且校准更稳健", fontsize=10.8, fontweight="bold", color=PALETTE["navy"])
+    ax3.set_title("(c) 预测概率校准曲线 (10 分位)\n各点表示分组均值和实际发生率", fontsize=10.8, fontweight="bold", color=PALETTE["navy"])
     ax3.legend(loc="upper left", fontsize=8.0, frameon=True, facecolor="white")
     ax3.grid(True)
 
@@ -611,11 +566,11 @@ def fig08_binary_classification_eval(s4):
     plt.close()
 
 
-def fig09_ordinal_brant_and_or(s4):
+def fig09_ordinal_wald_and_or(s4):
     or_df = pd.read_csv(METRICS_DIR / "ordinal_logit_params.csv")
-    brant = s4["brant_parallel_lines_test"]
-    brant_df = pd.DataFrame(brant["per_feature"])
-    cm4 = np.array(s4["confusion_matrices"]["gam_multinomial_4class"])
+    wald = s4["parallel_wald"]
+    wald_df = pd.DataFrame(wald["per_feature"])
+    cm4 = np.array(s4["confusion_matrices"]["multinomial_4class"])
 
     fig, axes = plt.subplots(1, 3, figsize=(14.8, 4.9), gridspec_kw={"width_ratios": [1.15, 1.15, 1.0]})
 
@@ -634,16 +589,18 @@ def fig09_ordinal_brant_and_or(s4):
     ax.axvline(1.0, color="#1E293B", linestyle="--", linewidth=1.2)
     ax.set_xscale("log")
     ax.set_xlim(0.45, top_or["OR_ci_high"].max() * 1.45)
+    ax.set_xticks([0.5,1,2,3,4],["0.5","1","2","3","4"])
+    ax.minorticks_off()
     ax.set_yticks(y_p)
     ax.set_yticklabels([FEAT_CN.get(f, f) for f in top_or["feature"]], fontsize=8.8)
-    ax.set_xlabel("每升高 1 SD 的污染等级跃升比值比 OR (对数轴)", fontsize=9.2, fontweight="bold")
-    ax.set_title("(a) 有序逻辑回归核心特征 OR (95% CI)\n当日浓度、高湿与南风是次日升级主驱动", fontsize=10.5, fontweight="bold", color=PALETTE["navy"])
+    ax.set_xlabel("每升高 1 SD 的累积优势比 OR (对数轴)", fontsize=9.2, fontweight="bold")
+    ax.set_title("(a) 有序逻辑回归核心特征 OR (95% CI)\n共同斜率假设下的描述性估计", fontsize=10.5, fontweight="bold", color=PALETTE["navy"])
     ax.grid(axis="x")
 
-    # (b) Brant 平行线假设检验斜率漂移图
+    # (b) 联合 Wald 平行线假设检验斜率漂移图
     ax2 = axes[1]
     show_feats = ["log_PM25", "RH", "WSPM", "wind_v", "heating_season", "TEMP", "PRES_change_1d", "CO"]
-    sub_b = brant_df[brant_df["feature"].isin(show_feats)].copy()
+    sub_b = wald_df[wald_df["feature"].isin(show_feats)].copy()
     sub_b["cn"] = sub_b["feature"].map(FEAT_CN)
     y_b = np.arange(len(sub_b))
     ax2.scatter(sub_b["beta_ge1"], y_b, color=PALETTE["teal"], s=52, zorder=4, label="阈值≥1 (良及以上)")
@@ -658,28 +615,27 @@ def fig09_ordinal_brant_and_or(s4):
     ax2.invert_yaxis()
     ax2.set_xlabel("累积二元 Logit 回归斜率 β", fontsize=9.5, fontweight="bold")
     ax2.set_title(
-        f"(b) Brant 平行线检验（全局 LRT={brant['global_lrt_stat']:.1f}, p<1e-30）\n{brant['n_features_violated_005']}/16 特征违背平行假设 → 升级多项 Logit",
+        f"(b) 平行线联合 Wald 检验，W={wald['wald']:.1f}\nBonferroni 校正后 {wald['n_adjusted']}/{wald['features']} 项存在斜率差异",
         fontsize=10.2, fontweight="bold", color=PALETTE["navy"],
     )
     ax2.legend(loc="lower right", fontsize=7.8, frameon=True, facecolor="white")
     ax2.grid(axis="x")
 
-    # (c) 4 级序次混淆矩阵（GAM-Multinomial）
+    # (c) 4 级序次混淆矩阵（16 项多项 Logistic）
     ax3 = axes[2]
     cm_pct = cm4 / cm4.sum(axis=1, keepdims=True) * 100.0
     labels4 = ["优\n(≤35)", "良\n(35–75)", "轻中度\n(75–150)", "重度+\n(>150)"]
     annot = np.array([[f"{cm4[i, j]}\n({cm_pct[i, j]:.1f}%)" for j in range(4)] for i in range(4)])
     sns.heatmap(cm_pct, annot=annot, fmt="", cmap="Blues", cbar=False, linewidths=0.8,
                 xticklabels=labels4, yticklabels=labels4, annot_kws={"size": 8.0}, ax=ax3)
-    ax3.set_xlabel("预测空气质量等级", fontsize=9.5, fontweight="bold")
+    ax3.set_xlabel("预测 PM2.5 浓度档位", fontsize=9.5, fontweight="bold")
     ax3.set_ylabel("实际观测等级", fontsize=9.5, fontweight="bold")
     ord_df = pd.read_csv(METRICS_DIR / "ordinal_classification_comparison.csv")
-    qwk = ord_df.loc[ord_df["model"].str.contains("GAM-Multinomial"), "QWK"].iloc[0]
-    acc = ord_df.loc[ord_df["model"].str.contains("GAM-Multinomial"), "Accuracy"].iloc[0]
-    ax3.set_title(f"(c) GAM-Multinomial 4 级混淆矩阵\nAcc={acc*100:.1f}%, QWK={qwk:.3f} (误判集中于相邻级)", fontsize=10.2, fontweight="bold", color=PALETTE["navy"])
+    selected = ord_df[ord_df.model.str.startswith("多项 Logistic")].iloc[0]
+    ax3.set_title(f"(c) 16 项多项 Logistic 的四档混淆矩阵\n准确率 {selected.Accuracy:.1%}，QWK={selected.QWK:.3f}", fontsize=10.2,fontweight="bold",color=PALETTE["navy"])
 
     plt.tight_layout()
-    plt.savefig(FIG_DIR / "fig09_ordinal_brant_and_or.png", bbox_inches="tight")
+    plt.savefig(FIG_DIR / "fig09_ordinal_wald_and_or.png", bbox_inches="tight")
     plt.close()
 
 
@@ -695,14 +651,14 @@ def fig10_cost_sensitive_dca(s4):
     ax.plot(th, dca["GAM-Logit"], color=PALETTE["coral"], linewidth=2.5, label="GAM-Logit (进阶统计)")
     ax.plot(th, dca["HistGB"], color=PALETTE["navy"], linewidth=2.0, linestyle="--", label="HistGB (黑盒对照)")
     ax.plot(th, dca["Logistic"], color=PALETTE["teal"], linewidth=1.8, linestyle="-.", label="二元 Logistic (基准)")
-    ax.plot(th, dca["treat_all"], color="#94A3B8", linewidth=1.4, linestyle=":", label="全部启动应急 (Treat All)")
-    ax.plot(th, dca["treat_none"], color="#1E293B", linewidth=1.2, label="均不启动应急 (Treat None)")
-    ax.axvline(1.0 / 6.0, color=PALETTE["amber"], linestyle="--", linewidth=1.3, label="r=5 最优阈值 (p*=0.167)")
+    ax.plot(th, dca["treat_all"], color="#94A3B8", linewidth=1.4, linestyle=":", label="全部预警 (Treat All)")
+    ax.plot(th, dca["treat_none"], color="#1E293B", linewidth=1.2, label="均不预警 (Treat None)")
+    ax.axvline(1.0 / 6.0, color=PALETTE["amber"], linestyle="--", linewidth=1.3, label="r=5 理论阈值 (p*=0.167)")
     ax.set_ylim(-0.02, 0.13)
     ax.set_xlim(0.02, 0.62)
     ax.set_xlabel("预警触发概率阈值 pt", fontsize=10, fontweight="bold")
-    ax.set_ylabel("临床/环境决策净获益 (Net Benefit)", fontsize=10, fontweight="bold")
-    ax.set_title("(a) 重污染预警决策曲线分析 (DCA)\n在 5%–55% 宽阈值区间均显著优于盲目停产或不预警", fontsize=11, fontweight="bold", color=PALETTE["navy"], pad=10)
+    ax.set_ylabel("站点日净获益 (Net Benefit)", fontsize=10, fontweight="bold")
+    ax.set_title("(a) 重污染预警决策曲线分析 (DCA)\n与全部预警和均不预警进行比较", fontsize=11, fontweight="bold", color=PALETTE["navy"], pad=10)
     ax.legend(loc="upper right", fontsize=8.3, frameon=True, facecolor="white")
     ax.grid(True)
 
@@ -711,10 +667,8 @@ def fig10_cost_sensitive_dca(s4):
     r_vals = cost_df["cost_ratio_FN_to_FP"].values
     x = np.arange(len(r_vals))
     w = 0.36
-    ax2.bar(x - w / 2, cost_df["default_05_cost"], width=w, color=PALETTE["slate"], alpha=0.82, label="默认阈值 (p=0.50) 期望社会成本")
-    ax2.bar(x + w / 2, cost_df["opt_cost"], width=w, color=PALETTE["teal"], alpha=0.92, label="贝叶斯最优阈值 p*=1/(1+r) 成本")
-    for i, row in cost_df.iterrows():
-        ax2.text(i + w / 2, row["opt_cost"] + 0.012, f"-{row['cost_reduction_pct']:.1f}%", ha="center", fontsize=8.2, fontweight="bold", color=PALETTE["teal"])
+    ax2.bar(x - w / 2, cost_df["default_05_cost"], width=w, color=PALETTE["slate"], alpha=0.82, label="默认阈值 (p=0.50) 站点日加权代价")
+    ax2.bar(x + w / 2, cost_df["opt_cost"], width=w, color=PALETTE["teal"], alpha=0.92, label="贝叶斯理论阈值 p*=1/(1+r) 成本")
     ax2_r = ax2.twinx()
     ax2_r.plot(x, cost_df["opt_recall"] * 100, color=PALETTE["coral"], marker="o", linewidth=2.2, label="优化后重污染召回率 (%)")
     ax2_r.axhline(cost_df.loc[0, "default_05_recall"] * 100, color=PALETTE["coral"], linestyle=":", linewidth=1.2, label=f"默认阈值召回率 ({cost_df.loc[0, 'default_05_recall']*100:.1f}%)")
@@ -723,11 +677,11 @@ def fig10_cost_sensitive_dca(s4):
 
     ax2.set_xticks(x)
     ax2.set_xticklabels([f"r={r}\n(p*={1/(1+r):.2f})" for r in r_vals], fontsize=8.8)
-    ax2.set_xlabel("漏报重污染 / 误报停产 成本比 r = C_FN / C_FP", fontsize=10, fontweight="bold")
-    ax2.set_ylabel("单日单位期望社会损失", fontsize=10, fontweight="bold", color=PALETTE["navy"])
+    ax2.set_xlabel("站点日漏报与误报代价比 r = C_FN / C_FP", fontsize=10, fontweight="bold")
+    ax2.set_ylabel("平均站点日加权代价", fontsize=10, fontweight="bold", color=PALETTE["navy"])
     r5_row = cost_df[cost_df["cost_ratio_FN_to_FP"] == 5].iloc[0]
     ax2.set_title(
-        f"(b) 非对称代价敏感阈值优化效果\nr=5 时期望社会成本降低 {r5_row['cost_reduction_pct']:.1f}%，召回率由 {r5_row['default_05_recall']*100:.1f}% 升至 {r5_row['opt_recall']*100:.1f}%",
+        f"(b) 非对称代价敏感阈值优化效果\nr=5 时站点日加权代价降低 {r5_row['cost_reduction_pct']:.1f}%，召回率由 {r5_row['default_05_recall']*100:.1f}% 升至 {r5_row['opt_recall']*100:.1f}%",
         fontsize=10.5, fontweight="bold", color=PALETTE["navy"], pad=10,
     )
     l1, lb1 = ax2.get_legend_handles_labels()
@@ -751,7 +705,7 @@ def main():
     fig06_lmm_random_effects(s3)
     fig07_meteorological_normalisation(s3)
     fig08_binary_classification_eval(s4)
-    fig09_ordinal_brant_and_or(s4)
+    fig09_ordinal_wald_and_or(s4)
     fig10_cost_sensitive_dca(s4)
     figs = sorted(FIG_DIR.glob("fig*.png"))
     print(f"Successfully generated {len(figs)} figures in {FIG_DIR}:")

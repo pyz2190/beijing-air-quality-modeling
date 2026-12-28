@@ -1,24 +1,7 @@
 # -*- coding: utf-8 -*-
-"""
-04_classification_models.py
-次日空气质量分类预警与代价敏感决策完整流水线：
-1. 严格时间切分（2013-2016 训练，2016-2017 独立测试），严防未来泄漏
-2. 二分类主线（次日重度及以上污染 PM2.5 > 150 ug/m3）：
-   - 课程基准：二元 Logistic 回归（含 OR 与 95% CI 定量解读）、LDA、QDA
-   - 进阶统计：LASSO-Logistic、GAM-Logit（样条 + 风场张量积）
-   - 黑盒对照：Random Forest、HistGradientBoosting
-   - 评估体系：ROC-AUC、PR-AUC、Brier Score、校准曲线（斜率/截距）、决策曲线（DCA）
-   - 代价敏感阈值优化（漏报重污染健康损失 vs 误报应急停产成本，支持动态成本比 r）
-3. 4 级序次分类主线（优 / 良 / 轻中度 / 重度及以上）：
-   - 课程基准：4 分类 LDA、QDA
-   - 进阶统计：有序逻辑回归（OrderedModel Proportional Odds）+ 正式 Brant 平行线假设检验
-               + 违背平行线假设时升级至多项 Logistic（MNLogit）与 GAM-Multinomial Logit
-   - 黑盒对照：HistGradientBoosting (4-Class)
-   - 序次评估：Accuracy、Macro-F1、Macro-AUC、二次加权 Kappa (QWK)、序次 MAE、RPS
-"""
+"""次日 PM2.5 二分类、四档分类、平行线联合 Wald 检验及站点日代价分析。"""
 
 import json
-import warnings
 from pathlib import Path
 import joblib
 import numpy as np
@@ -40,7 +23,7 @@ from sklearn.metrics import (
     confusion_matrix, roc_curve, precision_recall_curve, cohen_kappa_score,
 )
 
-warnings.filterwarnings("ignore")
+from protocol import next_day, read_panel
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 DATA_DIR = BASE_DIR / "data"
@@ -58,7 +41,7 @@ CLS_NUM_FEATURES = [
     "heating_season", "sin_doy", "cos_doy", "is_weekend", "time_year",
 ]
 
-# 用于 OrderedModel / Brant 检验的精简核心解释变量（保持参数清晰且稳定收敛）
+# 用于 OrderedModel / 平行线检验的精简核心解释变量（保持参数清晰且稳定收敛）
 ORDINAL_CORE_FEATURES = [
     "log_PM25", "PM25_diff_1d", "NO2", "CO",
     "TEMP", "TEMP_range", "PRES", "RH", "WSPM", "wind_u", "wind_v",
@@ -101,55 +84,69 @@ def build_gam_cls_design(train_df: pd.DataFrame, test_df: pd.DataFrame):
     return formula, X_tr, X_te
 
 
-def run_brant_test(X_std_df: pd.DataFrame, y_ord: np.ndarray, ord_llf: float, mn_llf: float):
-    """
-    正式检验有序逻辑回归的平行线（比例优势）假设：
-    1. 全局似然比检验（LRT）：对比约束型 Proportional Odds 模型 vs 非约束 Multinomial Logit
-    2. 逐变量 Brant (1990) 风格 Wald 检验：分别拟合 3 个累积二元 Logistic (Y>=1, Y>=2, Y>=3)，
-       检验各特征斜率在三个阈值间是否齐性。
-    """
-    X_const = sm.add_constant(X_std_df)
-    betas = []
-    covs = []
-    for k in [1, 2, 3]:
-        yk = (y_ord >= k).astype(int)
-        fit_k = sm.Logit(yk, X_const).fit(disp=False)
-        betas.append(fit_k.params[1:].values)
-        covs.append(fit_k.cov_params().iloc[1:, 1:].values)
+def hac_covariance(influence, dates, lag=7):
+    # 各模型影响函数逐行拼接后按日期汇总，保留阈值间及同日站点间相关。
+    # 无观测的日历日应保留为零贡献，不能把相隔两天的观测当作相邻日。
+    daily = pd.DataFrame(influence, index=pd.DatetimeIndex(dates)).groupby(level=0).sum()
+    scores = daily.asfreq("D", fill_value=0).to_numpy()
+    cov = scores.T @ scores
+    for k in range(1, lag + 1):
+        cross = scores[k:].T @ scores[:-k]
+        cov += (1 - k/(lag+1)) * (cross + cross.T)
+    return cov
 
-    per_feature = []
-    p_cols = list(X_std_df.columns)
-    for j, col in enumerate(p_cols):
-        b1, b2, b3 = betas[0][j], betas[1][j], betas[2][j]
-        # 检验差异 (b2 - b1) 与 (b3 - b2) 的联合近似 Wald 统计量
-        v1, v2, v3 = covs[0][j, j], covs[1][j, j], covs[2][j, j]
-        # 保守独立近似下差异方差与最大跨度检验
-        diff_13 = b3 - b1
-        se_13 = np.sqrt(v1 + v3)
-        z_13 = diff_13 / se_13 if se_13 > 0 else 0.0
-        p_13 = float(2.0 * (1.0 - stats.norm.cdf(abs(z_13))))
-        per_feature.append({
-            "feature": col,
-            "beta_ge1": round(float(b1), 4),
-            "beta_ge2": round(float(b2), 4),
-            "beta_ge3": round(float(b3), 4),
-            "z_diff_1_vs_3": round(float(z_13), 3),
-            "p_value": round(p_13, 5),
-            "parallel_violated_005": bool(p_13 < 0.05),
-        })
 
-    # 全局 LRT：Multinomial Logit 参数数 = 3*(p+1), Ordinal Logit 参数数 = p + 3, df = 2*p
-    df_lrt = 2 * len(p_cols)
-    lrt_stat = max(0.0, 2.0 * (mn_llf - ord_llf))
-    lrt_p = float(stats.chi2.sf(lrt_stat, df=df_lrt))
-    return {
-        "global_lrt_stat": round(float(lrt_stat), 2),
-        "global_lrt_df": int(df_lrt),
-        "global_lrt_p": lrt_p,
-        "parallel_lines_rejected": bool(lrt_p < 0.05),
-        "n_features_violated_005": int(sum(x["parallel_violated_005"] for x in per_feature)),
-        "per_feature": per_feature,
-    }
+def robust_se(fit, dates):
+    inf = fit.model.score_obs(np.asarray(fit.params)) @ np.asarray(fit.cov_params())
+    return np.sqrt(np.diag(hac_covariance(inf, dates)))
+
+
+def parallel_wald(x, y, dates, lag=7):
+    """三个累积 Logit 的相邻斜率差联合检验，不依赖多项模型的似然。"""
+    features = list(x.columns)
+    p = len(features)
+    design = sm.add_constant(x.to_numpy())
+    betas, influences = [], []
+    for k in (1, 2, 3):
+        fit = sm.Logit((y >= k).astype(int), design).fit(disp=False)
+        if not fit.mle_retvals["converged"]:
+            raise RuntimeError("累积 Logit 未收敛")
+        betas.append(fit.params[1:])
+        influences.append((fit.model.score_obs(fit.params) @ fit.cov_params())[:,1:])
+    diff = np.diff(betas,axis=0).ravel()
+    changes = np.hstack([influences[j+1] - influences[j] for j in range(2)])
+    cov = hac_covariance(changes, dates, lag)
+    def test(idx):
+        vector = diff[idx]
+        block = cov[np.ix_(idx,idx)]
+        if np.linalg.matrix_rank(block) != len(idx):
+            raise ValueError("检验协方差秩不足")
+        stat = float(vector @ np.linalg.solve(block, vector))
+        return stat, float(stats.chi2.sf(stat,len(idx)))
+    w, pv = test(np.arange(2*p))
+    rows = []
+    for j, col in enumerate(features):
+        stat, pval = test([j,j+p])
+        rows.append({"feature":col, **{f"beta_ge{k+1}":round(float(b[j]),4) for k,b in enumerate(betas)},
+                     "wald":stat, "p_value":pval, "p_bonferroni":min(1.,p*pval),
+                     "parallel_violated_005":p*pval < .05})
+    return {"wald":w,"df":2*p,"p_value":pv,"lag_days":lag,"features":p,
+            "n_raw":sum(row["p_value"]<.05 for row in rows),
+            "n_adjusted":sum(row["parallel_violated_005"] for row in rows), "per_feature":rows}
+
+
+def paired_auc(test, y, gam, baseline):
+    # 按日历周成对抽样，不拆开同日站点。留出年最后一块可以不足七日。
+    groups = test.groupby((test.target_date-test.target_date.min()).dt.days//7).indices
+    chunks = list(groups.values())
+    rng = np.random.default_rng(2026)
+    draws = []
+    for _ in range(1000):
+        idx = np.concatenate([chunks[i] for i in rng.integers(len(chunks), size=len(chunks))])
+        if np.unique(y[idx]).size == 2:
+            draws.append(roc_auc_score(y[idx],gam[idx])-roc_auc_score(y[idx],baseline[idx]))
+    return {"difference":float(roc_auc_score(y,gam)-roc_auc_score(y,baseline)),
+            "interval":np.quantile(draws,[.025,.975]).tolist(),"replicates":len(draws)}
 
 
 def eval_binary_model(name, tier, y_true, y_prob, thresh=0.5):
@@ -182,24 +179,21 @@ def eval_ordinal_model(name, tier, y_true, prob_matrix):
         "Macro_AUC": round(float(roc_auc_score(y_true_int, prob_matrix, multi_class="ovr", average="macro")), 4),
         "QWK": round(float(cohen_kappa_score(y_true_int, y_pred, weights="quadratic")), 4),
         "Ordinal_MAE": round(float(np.mean(np.abs(y_pred - y_true_int))), 4),
-        "LogLoss": round(float(log_loss(y_true_int, np.clip(prob_matrix, 1e-6, 1 - 1e-6))), 4),
+        "LogLoss": round(float(log_loss(y_true_int, prob_matrix)), 4),
         "RPS": round(ranked_probability_score(y_true_int, prob_matrix), 4),
     }
 
 
 def run_classification_pipeline():
-    df = pd.read_csv(DATA_DIR / "beijing_daily_modeling.csv", parse_dates=["date"])
-    cls_df = df.dropna(subset=CLS_NUM_FEATURES + ["heavy_poll_next", "aqi_grade_next"]).copy().reset_index(drop=True)
-    cls_df["heavy_poll_next"] = cls_df["heavy_poll_next"].astype(int)
-    cls_df["aqi_grade_next"] = cls_df["aqi_grade_next"].astype(int)
-
-    train_df = cls_df[cls_df["split"] == "train"].copy().reset_index(drop=True)
-    test_df = cls_df[cls_df["split"] == "test"].copy().reset_index(drop=True)
+    train_df, test_df = next_day(read_panel(DATA_DIR), CLS_NUM_FEATURES)
+    for sample in (train_df, test_df):
+        sample["heavy_poll_next"] = sample["heavy_poll_next"].astype(int)
+        sample["grade_next"] = sample["grade_next"].astype(int)
 
     y_bin_tr = train_df["heavy_poll_next"].values
     y_bin_te = test_df["heavy_poll_next"].values
-    y_ord_tr = train_df["aqi_grade_next"].values
-    y_ord_te = test_df["aqi_grade_next"].values
+    y_ord_tr = train_df["grade_next"].values
+    y_ord_te = test_df["grade_next"].values
 
     prep = ColumnTransformer([
         ("num", StandardScaler(), CLS_NUM_FEATURES),
@@ -212,30 +206,31 @@ def run_classification_pipeline():
     bin_results = []
     bin_probs = {}
 
-    # 1. 课程基准：标准二元 Logistic + OR 精确统计推断
+    # 1. 课程基准：标准二元 Logistic 与单独的 16 项稳健 OR 分析
     lr_pipe = Pipeline([("prep", prep), ("clf", LogisticRegression(C=1e4, max_iter=1000))])
     lr_pipe.fit(train_df, y_bin_tr)
     p_lr = lr_pipe.predict_proba(test_df)[:, 1]
     bin_probs["Logistic"] = p_lr
     bin_results.append(eval_binary_model("二元 Logistic 回归", "课程基准", y_bin_te, p_lr))
 
-    # 使用 statsmodels 提取标准 Logistic 的 OR 与 95% CI（标准化连续变量，每上升 1 SD 的 OR）
+    # 使用 statsmodels 提取标准 16 项核心 Logistic 的 OR 与 95% CI（标准化连续变量，每上升 1 SD 的 OR）
     sc_or = StandardScaler()
     X_or_tr = pd.DataFrame(sc_or.fit_transform(train_df[ORDINAL_CORE_FEATURES]), columns=ORDINAL_CORE_FEATURES)
     sm_logit = sm.Logit(y_bin_tr, sm.add_constant(X_or_tr)).fit(disp=False)
     or_rows = []
-    conf = sm_logit.conf_int()
+    se_bin = pd.Series(robust_se(sm_logit, train_df.target_date),index=sm_logit.params.index)
     for feat in ORDINAL_CORE_FEATURES:
         b = float(sm_logit.params[feat])
-        lo, hi = float(conf.loc[feat, 0]), float(conf.loc[feat, 1])
+        se = float(se_bin[feat])
+        lo, hi = b-1.96*se, b+1.96*se
         or_rows.append({
             "feature": feat,
             "beta": round(b, 4),
-            "se": round(float(sm_logit.bse[feat]), 4),
+            "se": round(se, 4),
             "OR_per_SD": round(float(np.exp(b)), 4),
             "OR_ci_low": round(float(np.exp(lo)), 4),
             "OR_ci_high": round(float(np.exp(hi)), 4),
-            "p_value": float(sm_logit.pvalues[feat]),
+            "p_value": float(2*stats.norm.sf(abs(b/se))),
         })
     pd.DataFrame(or_rows).to_csv(METRICS_DIR / "binary_logit_odds_ratios.csv", index=False)
 
@@ -253,7 +248,7 @@ def run_classification_pipeline():
     bin_results.append(eval_binary_model("QDA 二次判别", "课程基准", y_bin_te, p_qda))
 
     # 4. 进阶统计：LASSO-Logistic
-    lasso_lr_pipe = Pipeline([("prep", prep), ("clf", LogisticRegression(penalty="l1", C=0.2, solver="saga", max_iter=2000, random_state=42))])
+    lasso_lr_pipe = Pipeline([("prep", prep), ("clf", LogisticRegression(l1_ratio=1.0, C=0.2, solver="saga", max_iter=2000, random_state=42))])
     lasso_lr_pipe.fit(train_df, y_bin_tr)
     p_lasso_lr = lasso_lr_pipe.predict_proba(test_df)[:, 1]
     bin_probs["LASSO-Logit"] = p_lasso_lr
@@ -282,7 +277,7 @@ def run_classification_pipeline():
 
     hgb_clf = Pipeline([
         ("prep", prep),
-        ("clf", HistGradientBoostingClassifier(max_iter=200, max_depth=5, learning_rate=0.05, min_samples_leaf=25, random_state=42)),
+        ("clf", HistGradientBoostingClassifier(early_stopping=False,max_iter=200, max_depth=5, learning_rate=0.05, min_samples_leaf=25, random_state=42)),
     ])
     hgb_clf.fit(train_df, y_bin_tr)
     p_hgb = hgb_clf.predict_proba(test_df)[:, 1]
@@ -298,7 +293,7 @@ def run_classification_pipeline():
     # 以 GAM-Logit 为可解释主预警模型，计算不同成本比 r = C_FN / C_FP 下的最优阈值
     p_main = p_gam_logit
     cost_rows = []
-    for r in [1, 2, 3, 5, 8, 10]:
+    for r in range(1,11):
         # 理论贝叶斯最优阈值 p* = 1 / (1 + r)
         t_opt = 1.0 / (1.0 + r)
         # 在测试集上对比默认阈值 0.50 vs 代价最优阈值 t_opt
@@ -313,25 +308,29 @@ def run_classification_pipeline():
                 "Recall": round(float(tp / max(tp + fn, 1)), 4),
                 "Precision": round(float(tp / max(tp + fp, 1)), 4),
                 "FPR": round(float(fp / max(fp + tn, 1)), 4),
-                "avg_social_cost": round(float(avg_cost), 4),
+                "avg_weighted_cost": float(avg_cost),
             }
 
         m_def = calc_cost_metrics(0.50)
         m_opt = calc_cost_metrics(t_opt)
-        cost_saving_pct = (m_def["avg_social_cost"] - m_opt["avg_social_cost"]) / m_def["avg_social_cost"] * 100.0
+        cost_saving_pct = (m_def["avg_weighted_cost"] - m_opt["avg_weighted_cost"]) / m_def["avg_weighted_cost"] * 100.0
         cost_rows.append({
             "cost_ratio_FN_to_FP": r,
-            "bayes_optimal_threshold": m_opt["threshold"],
+            "bayes_optimal_threshold": t_opt,
+            **{k:m_opt[k] for k in ("TP","FP","FN","TN")},
             "default_05_recall": m_def["Recall"],
             "opt_recall": m_opt["Recall"],
             "default_05_precision": m_def["Precision"],
             "opt_precision": m_opt["Precision"],
-            "default_05_cost": m_def["avg_social_cost"],
-            "opt_cost": m_opt["avg_social_cost"],
+            "default_05_cost": m_def["avg_weighted_cost"],
+            "opt_cost": m_opt["avg_weighted_cost"],
             "cost_reduction_pct": round(float(cost_saving_pct), 2),
         })
     cost_df = pd.DataFrame(cost_rows)
     cost_df.to_csv(METRICS_DIR / "cost_sensitive_thresholds.csv", index=False)
+    scored = test_df[["station", "date", "target_date", "heavy_poll_next"]].copy()
+    scored["probability"] = p_main
+    scored.to_csv(METRICS_DIR / "warning_holdout.csv",index=False)
 
     # DCA 决策曲线净获益（阈值 0.02 至 0.65）
     dca_thresholds = np.linspace(0.02, 0.65, 64)
@@ -396,31 +395,33 @@ def run_classification_pipeline():
     ord_results.append(eval_ordinal_model("有序逻辑回归 (Ordinal Logit)", "进阶统计模型", y_ord_te, p4_ord))
 
     # 提取有序逻辑回归系数与累积比值比（Proportional Odds Ratio）
-    ord_conf = ord_res.conf_int()
+    if not ord_res.mle_retvals["converged"]:
+        raise RuntimeError("有序 Logit 未收敛")
+    se_ord = pd.Series(robust_se(ord_res, train_df.target_date),index=ord_res.params.index)
     ord_coef_rows = []
     for feat in ORDINAL_CORE_FEATURES:
         b = float(ord_res.params[feat])
-        lo, hi = float(ord_conf.loc[feat, 0]), float(ord_conf.loc[feat, 1])
+        se = float(se_ord[feat])
+        lo, hi = b - 1.96*se, b + 1.96*se
         ord_coef_rows.append({
             "feature": feat,
             "beta": round(b, 4),
-            "se": round(float(ord_res.bse[feat]), 4),
+            "se": round(se, 4),
             "OR_per_SD": round(float(np.exp(b)), 4),
             "OR_ci_low": round(float(np.exp(lo)), 4),
             "OR_ci_high": round(float(np.exp(hi)), 4),
-            "p_value": float(ord_res.pvalues[feat]),
+            "p_value": float(2*stats.norm.sf(abs(b/se))),
         })
     pd.DataFrame(ord_coef_rows).to_csv(METRICS_DIR / "ordinal_logit_params.csv", index=False)
 
-    # 4. 升级统计模型：多项逻辑回归（Multinomial Logit，放宽平行线约束） + 正式 Brant 检验
-    mn_sm = sm.MNLogit(y_ord_tr, sm.add_constant(X_ord_tr_df)).fit(method="bfgs", maxiter=300, disp=False)
-    brant_summary = run_brant_test(X_ord_tr_df, y_ord_tr, float(ord_res.llf), float(mn_sm.llf))
-
-    mn_pipe = Pipeline([("prep", prep), ("clf", LogisticRegression(C=1.0, max_iter=1000))])
-    mn_pipe.fit(train_df, y_ord_tr)
-    p4_mn = mn_pipe.predict_proba(test_df)
+    # 同一组 16 项变量、同一标准化和训练样本，比较无惩罚多项与有序 Logit。
+    parallel = parallel_wald(X_ord_tr_df,y_ord_tr,train_df.target_date)
+    mn_model = sm.MNLogit(y_ord_tr,sm.add_constant(X_ord_tr_df)).fit(method="newton",maxiter=200,disp=False)
+    if not mn_model.mle_retvals["converged"]:
+        raise RuntimeError("多项 Logit 未收敛")
+    p4_mn = np.asarray(mn_model.predict(sm.add_constant(X_ord_te_df)))
     ord_probs["MultinomialLogit"] = p4_mn
-    ord_results.append(eval_ordinal_model("多项 Logistic (放宽平行线)", "进阶统计模型", y_ord_te, p4_mn))
+    ord_results.append(eval_ordinal_model("多项 Logistic (16 项)", "进阶统计模型", y_ord_te, p4_mn))
 
     # 5. GAM-Multinomial Logit（样条+风场张量积 4 级序次概率）
     gam_mn = LogisticRegression(C=0.5, max_iter=1000)
@@ -432,7 +433,7 @@ def run_classification_pipeline():
     # 6. 黑盒对照：HistGradientBoosting (4 级)
     hgb4 = Pipeline([
         ("prep", prep),
-        ("clf", HistGradientBoostingClassifier(max_iter=200, max_depth=5, learning_rate=0.05, min_samples_leaf=25, random_state=42)),
+        ("clf", HistGradientBoostingClassifier(early_stopping=False,max_iter=200, max_depth=5, learning_rate=0.05, min_samples_leaf=25, random_state=42)),
     ])
     hgb4.fit(train_df, y_ord_tr)
     p4_hgb = hgb4.predict_proba(test_df)
@@ -449,13 +450,18 @@ def run_classification_pipeline():
 
     # 汇总 JSON
     cls_summary = {
+        "train_n":len(train_df),
+        "train_last_target":str(train_df.target_date.max().date()),
+        "test_first_target":str(test_df.target_date.min().date()),
+        "auc_comparison":paired_auc(test_df,y_bin_te,p_main,p_lr),
         "test_n": int(len(test_df)),
         "test_heavy_rate_pct": round(float(y_bin_te.mean() * 100), 2),
         "binary_models": bin_results,
         "ordinal_models": ord_results,
-        "brant_parallel_lines_test": brant_summary,
+        "parallel_wald":parallel,
         "cost_sensitive_table": cost_rows,
         "confusion_matrices": {
+            "multinomial_4class":confusion_matrix(y_ord_te,np.argmax(p4_mn,axis=1)).tolist(),
             "gam_multinomial_4class": cm_4class,
             "gam_logit_binary_th050": cm_bin_05,
             "gam_logit_binary_th_r5": cm_bin_r5,
@@ -463,7 +469,7 @@ def run_classification_pipeline():
         "curves": curves_data,
     }
     with open(METRICS_DIR / "04_classification_summary.json", "w", encoding="utf-8") as f:
-        json.dump(cls_summary, f, ensure_ascii=False, indent=2)
+        json.dump(cls_summary, f, ensure_ascii=False, indent=2, allow_nan=False)
 
     # 保存原型系统交互推演资产（GAM-Logit + GAM-Multinomial + OrdinalLogit）
     joblib.dump(
@@ -492,9 +498,7 @@ def run_classification_pipeline():
     print(cost_df.to_string(index=False))
     print("\n=== 4-Class Ordinal Air Quality Warning Comparison ===")
     print(ord_df.to_string(index=False))
-    print("\n=== Brant / Parallel Lines Test ===")
-    print(f"Global LRT={brant_summary['global_lrt_stat']} (df={brant_summary['global_lrt_df']}, p={brant_summary['global_lrt_p']:.3e}), "
-          f"Violated features={brant_summary['n_features_violated_005']}/{len(ORDINAL_CORE_FEATURES)}")
+    print("Parallel slopes, joint Wald",parallel["wald"],parallel["df"],parallel["p_value"])
 
 
 if __name__ == "__main__":

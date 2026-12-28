@@ -10,6 +10,9 @@
   "train_rows": 13152,
   "test_rows": 4380,
   "low_valid_hours_replaced": 77,
+  "min_target_hours": 20,
+  "invalid_target_days": 485,
+  "valid_target_days": 17047,
   "daily_missing_before": {
     "PM25": {
       "count": 65,
@@ -67,24 +70,24 @@
   "daily_missing_after_core": 0,
   "outlier_summary": {
     "Q1": 30.12,
-    "Median": 60.5,
-    "Q3": 107.54,
-    "IQR": 77.42,
-    "IQR_upper_fence": 223.67,
-    "count_above_IQR_fence": 900,
-    "pct_above_IQR_fence": 5.13,
-    "P99_5": 377.86,
+    "Median": 60.38,
+    "Q3": 107.33,
+    "IQR": 77.21,
+    "IQR_upper_fence": 223.15,
+    "count_above_IQR_fence": 861,
+    "pct_above_IQR_fence": 5.05,
+    "P99_5": 371.87,
     "max_PM25": 567.42,
-    "skewness_raw_PM25": 1.866,
-    "skewness_log1p_PM25": -0.256
+    "skewness_raw_PM25": 1.85,
+    "skewness_log1p_PM25": -0.259
   },
-  "aqi_grade_distribution": {
-    "0": 5186,
-    "1": 5259,
-    "2": 4880,
-    "3": 2207
+  "grade_distribution": {
+    "0.0": 5046,
+    "1.0": 5130,
+    "2.0": 4731,
+    "3.0": 2140
   },
-  "heavy_pollution_rate_pct": 12.59,
+  "heavy_pollution_rate_pct": 12.55,
   "hourly_missing_by_station": [
     {
       "station": "Aotizhongxin",
@@ -280,9 +283,9 @@
     }
   ],
   "data_files_size_mb": {
-    "beijing_daily_modeling.csv": 5.389,
+    "beijing_daily_modeling.csv": 5.595,
     "beijing_daily_panel_raw.csv": 2.543,
     "stations_metadata.csv": 0.001
   },
-  "total_data_size_mb": 7.933
+  "total_data_size_mb": 8.139
 }

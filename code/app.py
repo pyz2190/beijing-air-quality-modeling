@@ -16,6 +16,8 @@ import patsy
 import plotly.express as px
 import plotly.graph_objects as go
 import streamlit as st
+from protocol import MET_NUM_FEATURES, valid_days, read_panel
+from forecast import distribution
 
 st.set_page_config(
     page_title="北京空气质量时空归因与重污染推演平台",
@@ -41,8 +43,8 @@ WD_TO_DEG = {
     "W · 西风": 270.0, "WNW · 西西北": 292.5, "NW · 西北风": 315.0, "NNW · 北西北": 337.5,
 }
 
-# 中国 GB 3095-2012 功能性 AQI 色阶（参考 IQAir / AQICN 语义体系）
-AQI_LEVELS = [
+# 仅对日均 PM2.5 分档，不表示综合 AQI。
+PM_LEVELS = [
     {"grade": 0, "name": "优", "range": "≤ 35", "color": "#15803D", "bg": "#ECFDF5", "border": "#A7F3D0"},
     {"grade": 1, "name": "良", "range": "35–75", "color": "#B45309", "bg": "#FFFBEB", "border": "#FDE68A"},
     {"grade": 2, "name": "轻中度污染", "range": "75–150", "color": "#C2410C", "bg": "#FFF7ED", "border": "#FDBA74"},
@@ -76,7 +78,7 @@ FEAT_CN = {
     "calm_ratio": "静风小时占比",
     "TEMP": "日均气温 TEMP",
     "TEMP_range": "气温日较差",
-    "PRES": "海平面气压 PRES",
+    "PRES": "气压 PRES",
     "PRES_change_1d": "24h 气压变化",
     "log_rain": "对数降水量",
     "heating_season": "集中供暖季",
@@ -87,12 +89,12 @@ FEAT_CN = {
 
 def aqi_meta(pm25: float):
     if pm25 <= 35:
-        return AQI_LEVELS[0]
+        return PM_LEVELS[0]
     if pm25 <= 75:
-        return AQI_LEVELS[1]
+        return PM_LEVELS[1]
     if pm25 <= 150:
-        return AQI_LEVELS[2]
-    return AQI_LEVELS[3]
+        return PM_LEVELS[2]
+    return PM_LEVELS[3]
 
 
 def inject_design_system():
@@ -548,7 +550,7 @@ def render_science_note(text, warn=False):
 
 @st.cache_data
 def load_data_and_metrics():
-    df = pd.read_csv(DATA_DIR / "beijing_daily_modeling.csv", parse_dates=["date"])
+    df = read_panel(DATA_DIR)
     meta = pd.read_csv(DATA_DIR / "stations_metadata.csv")
     df = df.merge(meta[["station", "station_cn", "zone_cn", "lat", "lon", "ring_dist_km"]], on="station", how="left")
 
@@ -579,24 +581,18 @@ def load_data_and_metrics():
 
 @st.cache_resource
 def load_inference_engines():
-    df_all = pd.read_csv(DATA_DIR / "beijing_daily_modeling.csv", parse_dates=["date"])
+    df_all = read_panel(DATA_DIR)
     reg_art = joblib.load(MODELS_DIR / "regression_artifacts.joblib")
-    cls_art = joblib.load(MODELS_DIR / "classification_artifacts.joblib")
-
-    tr_reg = df_all[df_all["split"] == "train"].dropna(subset=["PRES_change_1d", "log_PM25"]).copy()
-    X_reg_design = patsy.dmatrix(reg_art["gam_formula"], tr_reg, return_type="dataframe").design_info
-
-    tr_cls = df_all[df_all["split"] == "train"].dropna(subset=["PRES_change_1d", "PM25_diff_1d", "heavy_poll_next"]).copy()
-    X_cls_design = patsy.dmatrix(cls_art["gam_cls_formula"], tr_cls, return_type="dataframe").design_info
-
-    return reg_art, cls_art, X_reg_design, X_cls_design
+    tr_reg = valid_days(df_all[df_all.split == "train"]).dropna(subset=MET_NUM_FEATURES+["log_PM25"])
+    design = patsy.dmatrix(reg_art["gam_formula"], tr_reg, return_type="dataframe").design_info
+    return reg_art, design
 
 
 def render_topbar():
     chips = "".join(
         f'<span class="aqi-chip" style="background:{lv["bg"]};color:{lv["color"]};border-color:{lv["border"]};">'
         f'<span class="aqi-dot" style="background:{lv["color"]};"></span>{lv["name"]} {lv["range"]}</span>'
-        for lv in AQI_LEVELS
+        for lv in PM_LEVELS
     )
     st.markdown(
         f"""
@@ -636,7 +632,7 @@ def render_station_leaderboard(map_df):
         )
     st.markdown(
         f'<div class="rank-card">'
-        f'<div class="rank-header"><span>12 监测站浓度与空间本底榜</span>'
+        f'<div class="rank-header"><span>12 监测站浓度与站点偏离</span>'
         f'<span style="font-size:0.72rem;color:#64748B;font-weight:500;">PM2.5 · LMM</span></div>'
         f'{"".join(rows_html)}'
         f'</div>',
@@ -652,7 +648,7 @@ def main():
     NAV_ITEMS = [
         "空间总览与 GIS 监测网",
         "数据诊断与假设检验台",
-        "气象归一化与减排归因",
+        "气象归一化与年度变化",
         "次日预警与代价决策",
         "极端气象交互推演沙盘",
     ]
@@ -669,11 +665,11 @@ def main():
             f"""
             <div class="rail-card">
                 <div class="rail-card-title">观测网与建模基准</div>
-                <div>数据来源：UCI PRSA（CC BY 4.0）</div>
-                <div>样本规模：420,768 小时 → 17,532 站点日</div>
-                <div>空间覆盖：12 个国控监测站（4 功能区）</div>
-                <div>开源体积：{s1['total_data_size_mb']} MB（严格 ≤ 10 MB）</div>
-                <div>验证协议：2013–2016 训练 / 2016–2017 外推</div>
+                <div>数据来源为 UCI PRSA 的 12 个监测站</div>
+                <div>有效站点日 {s1['valid_target_days']:,} / {s1['total_daily_rows']:,}</div>
+                <div>目标日需至少 {s1['min_target_hours']} 小时有效观测</div>
+                <div>标签留出期为 2016.03 至 2017.02</div>
+                <div>次日浓度模型用 2015.03 至 2016.02 校准</div>
             </div>
             """,
             unsafe_allow_html=True,
@@ -681,7 +677,7 @@ def main():
         st.markdown(
             """
             <div class="rail-card">
-                <div class="rail-card-title">GB 3095-2012 分级标准</div>
+                <div class="rail-card-title">PM2.5 日均四档（非综合 AQI）</div>
                 <div><span style="color:#15803D;font-weight:700;">●</span> 优：PM2.5 ≤ 35 μg/m³</div>
                 <div><span style="color:#B45309;font-weight:700;">●</span> 良：35 – 75 μg/m³</div>
                 <div><span style="color:#C2410C;font-weight:700;">●</span> 轻中度：75 – 150 μg/m³</div>
@@ -701,16 +697,16 @@ def main():
         gam_auc = tables["bin_comp"].loc[tables["bin_comp"]["model"].str.contains("GAM-Logit"), "ROC_AUC"].iloc[0]
 
         render_metric_strip([
-            ("全市日均 PM2.5", f"{s2['overall']['pm25_mean']} μg/m³", f"重污染 (>150) 天数占比 {s2['overall']['heavy_poll_pct']}%", "轻中度", "#FFF7ED", "#C2410C"),
-            ("气象归一化减排", f"{tr_gam['theil_sen_slope_ug_per_yr']:+.2f} μg/m³/年", f"Mann-Kendall p = {tr_gam['mann_kendall']['p_value']:.2e}", "显著下降", "#ECFDF5", "#15803D"),
-            ("GAM 跨年外推 R²", f"{gam_r2:.4f}", "超越 OLS (0.640) 与黑盒 RF (0.562)", "原空间最优", "#F0FDFA", "#0F766E"),
-            ("重污染预警 AUC", f"{gam_auc:.4f}", f"r=5 代价优化降本 {r5_row['cost_reduction_pct']:.1f}%", "校准 1.02", "#EFF6FF", "#1D4ED8"),
+            ("有效站点日均值", f"{s2['overall']['pm25_mean']} μg/m³", f"超过 150 的比例 {s2['overall']['heavy_poll_pct']}%", "四年", "#FFF7ED", "#C2410C"),
+            ("GAM 归一化趋势", f"{tr_gam['theil_sen_slope_ug_per_yr']:+.2f} μg/m³/年", "标准天气下的浓度变化", "回顾估计", "#ECFDF5", "#15803D"),
+            ("同日 GAM 测试 R²", f"{gam_r2:.4f}", "输入含当天气象观测", "原尺度", "#F0FDFA", "#0F766E"),
+            ("次日重污染 ROC-AUC", f"{gam_auc:.4f}", f"r=5 加权代价降幅 {r5_row['cost_reduction_pct']:.1f}%", "GAM-Logit", "#EFF6FF", "#1D4ED8"),
         ])
 
         render_section_heading(
             "map",
             "北京 12 国控监测站空间异质性交互地图",
-            "按功能区呈现显著“南高北低、城高郊低”梯度（ANOVA F = 22.42, p < 10⁻⁴⁵）；悬浮站点查看详细统计指标。",
+            "切换指标查看站点均值、重污染占比及控制气象后的模型偏离。距离圈仅为地理示意。",
         )
 
         map_df = tables["station_stats"].merge(
@@ -744,17 +740,15 @@ def main():
         col_map, col_rank = st.columns([1.48, 1.0], gap="medium")
         with col_map:
             if map_mode == "离线矢量化底图":
-                # 离线高精矢量空间底图（含北京中心同心环路、北部燕山清洁带与 12 站精准地理坐标，零网络依赖、答辩永不白屏）
+                # 离线站点图。圈层和区域标注仅作地理示意。
                 fig_map = go.Figure()
                 # 北部山区/清洁生态带背景区（纬度 > 40.18）
                 fig_map.add_hrect(y0=40.18, y1=40.42, fillcolor="rgba(15, 118, 110, 0.055)", line_width=0)
-                fig_map.add_annotation(x=116.10, y=40.395, text="北部燕山 / 军都山清洁生态对照带", showarrow=False, font=dict(size=10.5, color="#0F766E"), xanchor="left")
-                fig_map.add_annotation(x=116.10, y=39.812, text="华北平原偏南风区域输送通道 ↑", showarrow=False, font=dict(size=10.2, color="#B91C1C"), xanchor="left")
 
                 # 绘制天安门中心与 10 km / 25 km / 45 km 环路距离等值圈（经纬度近似换算：1°lat≈111km, 1°lon≈85km）
                 theta = np.linspace(0, 2 * np.pi, 120)
                 c_lon, c_lat = 116.397, 39.908
-                for r_km, lbl in [(10, "五环/10km"), (25, "六环/25km"), (45, "远郊/45km")]:
+                for r_km, lbl in [(10, "10 km"), (25, "25 km"), (45, "45 km")]:
                     rlon = c_lon + (r_km / 85.0) * np.cos(theta)
                     rlat = c_lat + (r_km / 111.0) * np.sin(theta)
                     fig_map.add_trace(go.Scatter(
@@ -869,16 +863,16 @@ def main():
     # ==========================================================
     elif page == NAV_ITEMS[1]:
         render_metric_strip([
-            ("偏度治理 (对数变换)", f"{s1['outlier_summary']['skewness_raw_PM25']:.2f} → {s1['outlier_summary']['skewness_log1p_PM25']:.2f}", "保留真实重霾日 + Smearing 纠偏", "厚尾校正", "#FFF7ED", "#C2410C"),
-            ("OLS 残差 Durbin-Watson", f"{s3['ols_diagnostics']['Durbin_Watson_mean_station']:.3f}", f"Prais-Winsten AR(1) 后恢复至 {s3['lmm_diagnostics']['AR1_post_DW']:.3f}", "强正自相关", "#FEF2F2", "#B91C1C"),
-            ("站内残差 Lag-1 ACF", f"{s3['ols_diagnostics']['Residual_ACF1_mean_station']:.3f}", "Ljung-Box Q₁ = 193.0 (p < 10⁻⁴³)", "拒绝独立假设", "#FEF2F2", "#B91C1C"),
-            ("最大 VIF 共线性治理", f"{max(s2['vif_with_dewp'].values()):.1f} → {max(s2['vif_selected'].values()):.2f}", "剔除与温湿共线的露点 DEWP", "全变量 < 10", "#ECFDF5", "#15803D"),
+            ("对数变换前后偏度", f"{s1['outlier_summary']['skewness_raw_PM25']:.2f} → {s1['outlier_summary']['skewness_log1p_PM25']:.2f}", "保留真实重霾日 + Smearing 纠偏", "厚尾校正", "#FFF7ED", "#C2410C"),
+            ("OLS 残差 Durbin-Watson", f"{s3['ols_diagnostics']['Durbin_Watson_mean_station']:.3f}", f"LMM + AR(1) 变换后为 {s3['lmm_diagnostics']['AR1_post_DW']:.3f}", "站内均值", "#FEF2F2", "#B91C1C"),
+            ("站内残差 Lag-1 ACF", f"{s3['ols_diagnostics']['Residual_ACF1_mean_station']:.3f}", "仅对相邻日配对计算", "OLS", "#FEF2F2", "#B91C1C"),
+            ("主回归最大 VIF", f"{max(s2['vif_with_dewp'].values()):.1f} → {max(s2['vif_selected'].values()):.2f}", "剔除与温湿共线的露点 DEWP", "仍有共线性", "#ECFDF5", "#15803D"),
         ])
 
         render_section_heading(
             "activity",
             "经典统计假设违背诊断工作台",
-            "逐项核查偏态、多重共线性、空间异质性与残差时间自相关，清晰呈现为何必须从 OLS 升级至 GAM 与 LMM+AR(1)。",
+            "比较分布偏度、主 OLS 设计的共线性与站内残差相关。不同模型按同一留出年评估。",
         )
 
         tab1, tab2, tab3 = st.tabs(["站点时序与季节波动", "VIF 共线性与相关矩阵", "AR(1) 误差校正与标准误对比"])
@@ -891,7 +885,7 @@ def main():
             if not sel_st:
                 render_science_note("请至少选择一个监测站以绘制月均 PM2.5 时序演变曲线。", warn=True)
             else:
-                sub_df = df[df["station_cn"].isin(sel_st)].copy()
+                sub_df = valid_days(df[df.station_cn.isin(sel_st)])
                 sub_df["ym"] = sub_df["date"].dt.to_period("M").astype(str)
                 m_df = sub_df.groupby(["ym", "station_cn"], as_index=False)["PM25"].mean()
                 fig_ts = px.line(
@@ -899,15 +893,13 @@ def main():
                     color_discrete_sequence=["#0F766E", "#DC2626", "#1E3A5F", "#D97706", "#2563EB"],
                     labels={"ym": "观测月份", "PM25": "月均 PM2.5 (μg/m³)", "station_cn": "监测站"},
                 )
-                fig_ts.add_hline(y=75, line_dash="dot", line_color="#B45309", annotation_text="良/轻度污染线 (75)")
-                fig_ts.add_hline(y=150, line_dash="dash", line_color="#B91C1C", annotation_text="重污染线 (150)")
                 style_plotly(fig_ts, height=420, title="选定国控监测站月均 PM2.5 长期演变（2013.03–2017.02）")
                 st.plotly_chart(fig_ts, width="stretch")
 
         with tab2:
             c_l, c_r = st.columns([0.95, 1.15], gap="medium")
             with c_l:
-                vif_keys = ["DEWP", "TEMP", "RH", "WSPM", "PRES", "calm_ratio", "wind_u", "wind_v", "TEMP_range", "log_rain", "time_year"]
+                vif_keys = sorted(s2["vif_with_dewp"],key=s2["vif_with_dewp"].get,reverse=True)
                 vif_plot_df = pd.DataFrame({
                     "特征": [FEAT_CN.get(k, k) for k in vif_keys],
                     "原始含DEWP": [s2["vif_with_dewp"].get(k, 0) for k in vif_keys],
@@ -915,12 +907,12 @@ def main():
                 })
                 fig_vif = go.Figure()
                 fig_vif.add_trace(go.Bar(y=vif_plot_df["特征"], x=vif_plot_df["原始含DEWP"], name="含露点 DEWP", orientation="h", marker_color="#F87171"))
-                fig_vif.add_trace(go.Bar(y=vif_plot_df["特征"], x=vif_plot_df["剔除DEWP后"], name="治理后保留集", orientation="h", marker_color="#0F766E"))
+                fig_vif.add_trace(go.Bar(y=vif_plot_df["特征"], x=vif_plot_df["剔除DEWP后"], name="移除露点后", orientation="h", marker_color="#0F766E"))
                 fig_vif.add_vline(x=10, line_dash="dash", line_color="#B91C1C", annotation_text="VIF=10 警戒线")
                 fig_vif.update_xaxes(type="log")
                 fig_vif.update_yaxes(autorange="reversed")
                 fig_vif.update_layout(barmode="group", legend=dict(orientation="h", y=1.10))
-                style_plotly(fig_vif, height=420, title="多重共线性 VIF 治理前后对比（对数坐标）")
+                style_plotly(fig_vif, height=420, title="多重共线性 VIF 移除露点前后对比（对数坐标）")
                 st.plotly_chart(fig_vif, width="stretch")
             with c_r:
                 corr = pd.read_csv(METRICS_DIR / "spearman_corr_matrix.csv", index_col=0)
@@ -935,17 +927,17 @@ def main():
 
         with tab3:
             render_science_note(
-                f"<strong>核心诊断结论：</strong>OLS 站内残差一阶自相关高达 ρ̂ = {s3['lmm_diagnostics']['AR1_rho_hat']:.3f}（DW = {s3['ols_diagnostics']['Durbin_Watson_mean_station']:.2f}）。"
-                f"经 Prais-Winsten AR(1) 广义最小二乘变换后，残差 DW 恢复至 <strong>{s3['lmm_diagnostics']['AR1_post_DW']:.2f}</strong>（ACF₁ 降至 {s3['lmm_diagnostics']['AR1_post_ACF1']:.3f}），"
-                f"慢变政策协变量（长期趋势 time_year、供暖季 heating_season）的标准误得到有效修正，杜绝虚高 t 统计量。"
+                f"OLS 站内一阶残差相关为 {s3['ols_diagnostics']['Residual_ACF1_mean_station']:.3f}。"
+                f"AR(1) 变换后的混合模型残差相关为 {s3['lmm_diagnostics']['AR1_post_ACF1']:.3f}。"
+                "表中标准误依赖模型假设，未显式建模同日跨站相关。"
             )
             ar1_disp = tables["lmm_ar1"].copy()
             ar1_disp["feature"] = ar1_disp["feature"].map(lambda k: FEAT_CN.get(k, k))
-            ar1_disp.columns = ["协变量", "Pooled OLS β", "OLS SE", "LMM β", "LMM SE", "LMM+AR(1) β", "AR(1) SE", "AR(1) p值", "SE 放大倍数"]
+            ar1_disp.columns = ["协变量", "Pooled OLS β", "OLS SE", "LMM β", "LMM SE", "LMM+AR(1) β", "AR(1) SE", "模型内 p 值", "SE 放大倍数"]
             st.dataframe(ar1_disp, width="stretch", height=390)
 
     # ==========================================================
-    # 视图 3：气象归一化与减排归因（Copernicus CAMS 观测风格）
+    # 视图 3：气象归一化与年度变化（Copernicus CAMS 观测风格）
     # ==========================================================
     elif page == NAV_ITEMS[2]:
         norm_df = tables["norm_monthly"]
@@ -953,45 +945,40 @@ def main():
         tr_obs = s3["meteorological_normalisation_trends"]["observed"]
         tr_gam = s3["meteorological_normalisation_trends"]["gam_normalised"]
         tr_rf = s3["meteorological_normalisation_trends"]["rf_normalised"]
-        y4_e = float(ann_df.loc[3, "emission_change_vs_Y1"])
-        y4_w = float(ann_df.loc[3, "weather_change_vs_Y1"])
-
+        last = ann_df.iloc[-1]
+        bounds=tr_gam["sensitivity"][1]["percentile_95"]
         render_metric_strip([
-            ("原始观测月均斜率", f"{tr_obs['theil_sen_slope_ug_per_yr']:+.2f} μg/m³/年", f"Mann-Kendall p = {tr_obs['mann_kendall']['p_value']:.3f}", "统计不显著", "#F1F5F9", "#475569"),
-            ("GAM 气象归一化斜率", f"{tr_gam['theil_sen_slope_ug_per_yr']:+.2f} μg/m³/年", f"95% CI [{tr_gam['ci_low']:.2f}, {tr_gam['ci_high']:.2f}]", "p < 1e-4", "#ECFDF5", "#15803D"),
-            ("RF 归一化对照 (Grange 18)", f"{tr_rf['theil_sen_slope_ug_per_yr']:+.2f} μg/m³/年", f"Mann-Kendall p = {tr_rf['mann_kendall']['p_value']:.2e}", "方向一致", "#F0FDFA", "#0F766E"),
-            ("16–17 气象 / 减排", f"{y4_w:+.1f} / {y4_e:+.1f}", "不利静稳 (+3.1) 掩盖真实减排 (-12.5)", "呼应 Zhang 17", "#FFF7ED", "#C2410C"),
+            ("原始月均年斜率", f"{tr_obs['theil_sen_slope_ug_per_yr']:+.2f}", "单位 μg/m³/年", "观测", "#F1F5F9", "#475569"),
+            ("GAM 归一化年斜率", f"{tr_gam['theil_sen_slope_ug_per_yr']:+.2f}", f"30 日分块 95% 区间 [{bounds[0]:.2f}, {bounds[1]:.2f}]", "μg/m³/年", "#ECFDF5", "#15803D"),
+            ("RF 归一化年斜率", f"{tr_rf['theil_sen_slope_ug_per_yr']:+.2f}", "按全年气象与季节联合抽样", "μg/m³/年", "#F0FDFA", "#0F766E"),
+            ("末年同比变化", f"{last.pm25_obs_yoy:+.2f}", f"天气项 {last.weather_yoy:+.2f}，残差 {last.unexplained_yoy:+.2f}", "μg/m³", "#FFF7ED", "#C2410C"),
         ])
-
-        render_section_heading(
-            "wind",
-            "“气象归一化”真实人为减排轨迹（剥离老天帮忙与天气噪声）",
-            "通过 B = 200 次历史气象协变量 Monte Carlo 重抽样（原空间无偏期望），剥离跨年与季节气象波动，对比原始观测与真实人为减排趋势。",
-        )
+        render_section_heading("wind","历史天气条件与 PM2.5 变化",
+            "月度趋势使用全年气候基准。年度分解保留季节，分别列出同月标准天气下的预测、天气差异与残差。归一化浓度不能单独识别排放变化。")
 
         show_series = st.multiselect(
             "切换叠加曲线",
-            ["原始观测月均 PM2.5", "GAM 气象归一化（真实人为减排）", "RF 气象归一化（Grange 2018 对照）"],
-            default=["原始观测月均 PM2.5", "GAM 气象归一化（真实人为减排）", "RF 气象归一化（Grange 2018 对照）"],
+            ["原始观测月均 PM2.5", "GAM 气象归一化（全年气候基准）", "RF 气象归一化（Grange 2018 对照）"],
+            default=["原始观测月均 PM2.5", "GAM 气象归一化（全年气候基准）", "RF 气象归一化（Grange 2018 对照）"],
             label_visibility="collapsed",
         )
         fig_norm = go.Figure()
         if "原始观测月均 PM2.5" in show_series:
             fig_norm.add_trace(go.Scatter(
                 x=norm_df["ym"], y=norm_df["pm25_obs"], mode="lines+markers",
-                name=f"原始观测 ({tr_obs['theil_sen_slope_ug_per_yr']:+.2f}/年, p={tr_obs['mann_kendall']['p_value']:.3f})",
+                name=f"原始观测 ({tr_obs['theil_sen_slope_ug_per_yr']:+.2f}/年)",
                 line=dict(color="#94A3B8", width=1.6), marker=dict(size=4.5),
             ))
-        if "GAM 气象归一化（真实人为减排）" in show_series:
+        if "GAM 气象归一化（全年气候基准）" in show_series:
             fig_norm.add_trace(go.Scatter(
                 x=norm_df["ym"], y=norm_df["pm25_gam_norm"], mode="lines",
-                name=f"GAM 气象归一化 ({tr_gam['theil_sen_slope_ug_per_yr']:+.2f}/年, p<1e-4)",
+                name=f"GAM 气象归一化 ({tr_gam['theil_sen_slope_ug_per_yr']:+.2f}/年)",
                 line=dict(color="#1E3A5F", width=3.2),
             ))
         if "RF 气象归一化（Grange 2018 对照）" in show_series:
             fig_norm.add_trace(go.Scatter(
                 x=norm_df["ym"], y=norm_df["rf_norm_pm25"], mode="lines",
-                name=f"RF 气象归一化 ({tr_rf['theil_sen_slope_ug_per_yr']:+.2f}/年, p<1e-8)",
+                name=f"RF 气象归一化 ({tr_rf['theil_sen_slope_ug_per_yr']:+.2f}/年)",
                 line=dict(color="#0F766E", width=2.4, dash="dash"),
             ))
         fig_norm.update_layout(legend=dict(orientation="h", y=1.12, x=0))
@@ -1004,12 +991,12 @@ def main():
         with c1:
             sub_a = ann_df.iloc[1:]
             fig_dec = go.Figure()
-            fig_dec.add_trace(go.Bar(x=sub_a["obs_year"], y=sub_a["total_change_vs_Y1"], name="观测总变化", marker_color="#1E3A5F", text=[f"{v:+.1f}" for v in sub_a["total_change_vs_Y1"]], textposition="outside"))
-            fig_dec.add_trace(go.Bar(x=sub_a["obs_year"], y=sub_a["emission_change_vs_Y1"], name="真实人为减排", marker_color="#0F766E", text=[f"{v:+.1f}" for v in sub_a["emission_change_vs_Y1"]], textposition="outside"))
-            fig_dec.add_trace(go.Bar(x=sub_a["obs_year"], y=sub_a["weather_change_vs_Y1"], name="气象异常扰动", marker_color="#DC2626", text=[f"{v:+.1f}" for v in sub_a["weather_change_vs_Y1"]], textposition="outside"))
+            for col,label,color in [("pm25_obs","观测","#1E3A5F"),("pm25_gam_seasonal_norm","标准天气","#0F766E"),
+                                    ("weather","天气项","#DC2626"),("unexplained","残差","#64748B")]:
+                fig_dec.add_trace(go.Bar(x=sub_a.obs_year,y=sub_a[col+"_yoy"],name=label,marker_color=color))
             fig_dec.add_hline(y=0, line_color="#334155", line_width=1)
             fig_dec.update_layout(barmode="group", legend=dict(orientation="h", y=1.14))
-            style_plotly(fig_dec, height=360, title="年度变化归因分解（相对 2013–2014 基准年）")
+            style_plotly(fig_dec, height=360, title="与上一观测年度相比")
             fig_dec.update_yaxes(title_text="变化量 (μg/m³)")
             st.plotly_chart(fig_dec, width="stretch")
 
@@ -1021,12 +1008,12 @@ def main():
 
         render_section_heading(
             "activity",
-            "GAM 非线性气象机理与二维风场张量积曲面 te(u, v)",
-            "可解释统计模型直接输出带 95% 置信带的连续非线性剂量-反应曲线与二维风向风速清除曲面。",
+            "GAM 气象关联与二维风场张量积曲面 te(u, v)",
+            "曲线以东四站为参照，阴影为模型内点态 95% 区间。风速变化时同时调整风矢量与静风占比。",
         )
         g1, g2 = st.columns([1.0, 1.05], gap="medium")
         with g1:
-            var_map = {"RH": "相对湿度 RH (%)", "WSPM": "平均风速 WSPM (m/s)", "TEMP": "日均气温 TEMP (°C)", "PRES": "海平面气压 PRES (hPa)", "dayofyear": "年内季节周期 (天)"}
+            var_map = {"RH": "相对湿度 RH (%)", "WSPM": "平均风速 WSPM (m/s)", "TEMP": "日均气温 TEMP (°C)", "PRES": "气压 PRES (hPa)", "dayofyear": "年内季节周期 (天)"}
             var_pick = st.segmented_control("平滑协变量", options=list(var_map.keys()), format_func=lambda k: var_map[k].split(" ")[0], default="RH", label_visibility="collapsed") or "RH"
             c_obj = s3["gam_smooth_curves"][var_pick]
             fig_sp = go.Figure()
@@ -1034,11 +1021,11 @@ def main():
                 x=c_obj["x"] + c_obj["x"][::-1],
                 y=c_obj["ci_high_log"] + c_obj["ci_low_log"][::-1],
                 fill="toself", fillcolor="rgba(15, 118, 110, 0.14)",
-                line=dict(color="rgba(255,255,255,0)"), name="95% 置信带",
+                line=dict(color="rgba(255,255,255,0)"), name="模型点态 95% 区间",
             ))
             fig_sp.add_trace(go.Scatter(x=c_obj["x"], y=c_obj["effect_log"], mode="lines", line=dict(color="#0F766E", width=2.8), name="GAM 平滑效应 s(x)"))
             fig_sp.add_hline(y=0, line_dash="dash", line_color="#94A3B8")
-            style_plotly(fig_sp, height=370, title=f"{var_map[var_pick]} 对 ln(1+PM2.5) 的偏依赖样条")
+            style_plotly(fig_sp, height=370, title=f"{var_map[var_pick]} 对 ln(1+PM2.5) 的条件剖面")
             fig_sp.update_xaxes(title_text=var_map[var_pick])
             fig_sp.update_yaxes(title_text="对数浓度偏效应")
             st.plotly_chart(fig_sp, width="stretch")
@@ -1052,9 +1039,9 @@ def main():
             ))
             fig_w.add_hline(y=0, line_dash="dot", line_color="rgba(255,255,255,0.8)")
             fig_w.add_vline(x=0, line_dash="dot", line_color="rgba(255,255,255,0.8)")
-            style_plotly(fig_w, height=412, title="二维风场张量积曲面 te(wind_u, wind_v)")
+            style_plotly(fig_w, height=412, title="风场预测曲面（其他变量按训练集平均）")
             fig_w.update_xaxes(title_text="东西风分量 u (m/s, 正=西风)")
-            fig_w.update_yaxes(title_text="南北风分量 v (m/s, 正=南风输送 / 负=北风清除)")
+            fig_w.update_yaxes(title_text="南北风分量 v (m/s, 正=南风 / 负=北风)")
             st.plotly_chart(fig_w, width="stretch")
 
     # ==========================================================
@@ -1064,24 +1051,25 @@ def main():
         render_section_heading(
             "shield",
             "次日空气质量分类预警与非对称代价敏感阈值优化",
-            "严格基于当日可观测状态预测次日重污染（>150 μg/m³）及 4 级序次等级，兼顾区分度、概率校准与社会治理净获益。",
+            "按目标日回测次日 PM2.5 是否超过 150 μg/m³。代价按站点日计，使用模型原始概率，假设比值仅供情景分析。",
         )
 
-        t1, t2 = st.tabs(["重污染二分类预警与代价决策", "4 级序次预警与 Brant 平行线检验"])
+        t1, t2 = st.tabs(["重污染二分类预警与代价决策", "四档浓度与联合 Wald 检验"])
         with t1:
             r_slider = st.slider(
-                "调整漏报重污染健康损失 / 误报应急停产成本比  r = C_FN / C_FP（环保政策推荐基准 r = 5）",
+                "漏报相对误报的假设代价比 r",
                 min_value=1.0, max_value=10.0, value=5.0, step=1.0,
             )
             p_star = 1.0 / (1.0 + r_slider)
             cost_tbl = tables["cost_tbl"]
-            near_row = cost_tbl.iloc[(cost_tbl["cost_ratio_FN_to_FP"] - r_slider).abs().argsort()[:1]].iloc[0]
+            cost_row = cost_tbl.set_index("cost_ratio_FN_to_FP").loc[int(r_slider)]
+            auc = tables["bin_comp"].loc[tables["bin_comp"].model.str.startswith("GAM-Logit"),"ROC_AUC"].iloc[0]
 
             render_metric_strip([
-                ("贝叶斯最优阈值 p*", f"{p_star:.3f}", f"公式 p* = 1 / (1 + {r_slider:.0f})，对比默认 0.500", f"r = {r_slider:.0f}:1", "#F0FDFA", "#0F766E"),
-                ("重污染预警召回率", f"{near_row['opt_recall']*100:.1f}%", f"较默认阈值 46.1% 提升 +{(near_row['opt_recall']-near_row['default_05_recall'])*100:.1f} pp", "大幅减漏报", "#ECFDF5", "#15803D"),
-                ("预警精确率", f"{near_row['opt_precision']*100:.1f}%", "严格受控的误报应急成本区间", "精准施策", "#EFF6FF", "#1D4ED8"),
-                ("期望社会总成本降幅", f"-{near_row['cost_reduction_pct']:.1f}%", f"单日期望损失 {near_row['default_05_cost']:.3f} → {near_row['opt_cost']:.3f}", "净效益显著", "#FFF7ED", "#C2410C"),
+                ("理论阈值", f"{p_star:.3f}", "按 1/(1+r) 计算", f"r = {r_slider:.0f}", "#F0FDFA", "#0F766E"),
+                ("重污染召回率", f"{cost_row.opt_recall:.1%}", f"默认阈值下为 {cost_row.default_05_recall:.1%}", f"漏报 {cost_row.FN:.0f}", "#ECFDF5", "#15803D"),
+                ("预警精确率", f"{cost_row.opt_precision:.1%}", "每次发出预警后的命中比例", f"误报 {cost_row.FP:.0f}", "#EFF6FF", "#1D4ED8"),
+                ("加权代价降幅", f"{cost_row.cost_reduction_pct:.1f}%", f"平均损失 {cost_row.default_05_cost:.3f} → {cost_row.opt_cost:.3f}", "站点日", "#FFF7ED", "#C2410C"),
             ])
 
             cc1, cc2 = st.columns(2, gap="medium")
@@ -1091,7 +1079,7 @@ def main():
                     fig_roc.add_trace(go.Scatter(x=s4["curves"]["roc"][mk]["fpr"], y=s4["curves"]["roc"][mk]["tpr"], mode="lines", name=mk, line=dict(color=col, width=w)))
                 fig_roc.add_trace(go.Scatter(x=[0, 1], y=[0, 1], mode="lines", name="随机基准", line=dict(color="#CBD5E1", dash="dash")))
                 fig_roc.update_layout(legend=dict(x=0.58, y=0.06, bgcolor="rgba(255,255,255,0.85)"))
-                style_plotly(fig_roc, height=370, title="ROC 曲线对比（GAM-Logit AUC = 0.9214）")
+                style_plotly(fig_roc, height=370, title=f"ROC 曲线对比（GAM-Logit AUC = {auc:.4f}）")
                 fig_roc.update_xaxes(title_text="假阳性率 FPR")
                 fig_roc.update_yaxes(title_text="真阳性率 / 召回率 TPR")
                 st.plotly_chart(fig_roc, width="stretch")
@@ -1101,28 +1089,28 @@ def main():
                 fig_dca = go.Figure()
                 fig_dca.add_trace(go.Scatter(x=dca["thresholds"], y=dca["GAM-Logit"], mode="lines", name="GAM-Logit", line=dict(color="#DC2626", width=2.8)))
                 fig_dca.add_trace(go.Scatter(x=dca["thresholds"], y=dca["HistGB"], mode="lines", name="HistGB", line=dict(color="#1E3A5F", width=2.0, dash="dash")))
-                fig_dca.add_trace(go.Scatter(x=dca["thresholds"], y=dca["treat_all"], mode="lines", name="全部启动应急", line=dict(color="#94A3B8", dash="dot")))
+                fig_dca.add_trace(go.Scatter(x=dca["thresholds"], y=dca["treat_all"], mode="lines", name="全部预警", line=dict(color="#94A3B8", dash="dot")))
                 fig_dca.add_hline(y=0, line_color="#334155", line_width=1)
-                fig_dca.add_vline(x=p_star, line_dash="dash", line_color="#B45309", annotation_text=f"当前最优 p*={p_star:.2f}")
+                fig_dca.add_vline(x=p_star, line_dash="dash", line_color="#B45309", annotation_text=f"当前阈值 p*={p_star:.2f}")
                 fig_dca.update_layout(legend=dict(x=0.55, y=0.95, bgcolor="rgba(255,255,255,0.85)"))
-                style_plotly(fig_dca, height=370, title="决策曲线分析 DCA（净社会获益）")
+                style_plotly(fig_dca, height=370, title="决策曲线分析 DCA（站点日净获益）")
                 fig_dca.update_xaxes(title_text="预警概率阈值 pt")
                 fig_dca.update_yaxes(title_text="净获益 Net Benefit", range=[-0.02, 0.13])
                 st.plotly_chart(fig_dca, width="stretch")
 
-            st.dataframe(tables["bin_comp"], width="stretch")
+            st.dataframe(tables["bin_comp"].rename(columns={"PR_AUC":"AP"}), width="stretch")
 
         with t2:
-            brant = s4["brant_parallel_lines_test"]
+            wald = s4["parallel_wald"]
             render_science_note(
-                f"<strong>Brant 平行线（比例优势）假设检验：</strong>全局 LRT = <strong>{brant['global_lrt_stat']:.2f}</strong> "
-                f"(df = {brant['global_lrt_df']}, p = {brant['global_lrt_p']:.2e})，共 <strong>{brant['n_features_violated_005']}/16</strong> 项核心特征违背平行假设。"
-                f"据此由受约束有序 Logistic 升级为多项 Logistic / GAM-Multinomial，Macro-F1 提升 +9.4 个百分点，Macro-AUC 达最优 0.7837。",
+                f"平行线联合 Wald 统计量为 {wald['wald']:.2f}，自由度 {wald['df']}，p = {wald['p_value']:.2e}。"
+                f"按日期汇总得分并使用 {wald['lag_days']} 日 HAC 协方差。Bonferroni 校正后，"
+                f"{wald['n_adjusted']}/{wald['features']} 项在 5% 水平上存在斜率差异。",
                 warn=True,
             )
-            brant_df = pd.DataFrame(brant["per_feature"])
+            wald_df = pd.DataFrame(wald["per_feature"])
             show_f = ["log_PM25", "WSPM", "wind_v", "RH", "heating_season", "TEMP", "PRES_change_1d", "CO"]
-            sub_b = brant_df[brant_df["feature"].isin(show_f)].copy()
+            sub_b = wald_df[wald_df["feature"].isin(show_f)].copy()
             sub_b["cn"] = sub_b["feature"].map(lambda k: FEAT_CN.get(k, k))
 
             b_col1, b_col2 = st.columns([1.15, 1.0], gap="medium")
@@ -1138,7 +1126,7 @@ def main():
                 fig_br.add_trace(go.Scatter(x=sub_b["beta_ge3"], y=sub_b["cn"], mode="markers", name="阈值≥3 (重度+)", marker=dict(color="#DC2626", size=10, symbol="triangle-up")))
                 fig_br.add_vline(x=0, line_dash="dash", line_color="#94A3B8")
                 fig_br.update_layout(legend=dict(orientation="h", y=1.12))
-                style_plotly(fig_br, height=370, title="Brant 检验：各阈值累积 Logit 斜率漂移")
+                style_plotly(fig_br, height=370, title="联合 Wald 检验 · 各阈值累积 Logit 斜率漂移")
                 fig_br.update_xaxes(title_text="标准化回归斜率 β")
                 st.plotly_chart(fig_br, width="stretch")
 
@@ -1150,115 +1138,73 @@ def main():
     # 视图 5：极端气象交互推演沙盘（IQAir 预报卡 + Windy 控制台风格）
     # ==========================================================
     else:
-        render_section_heading(
-            "sliders",
-            "极端气象情景与次日四级空气质量实时推演沙盘",
-            "选择典型天气情景或自定义气象参数，实时驱动离线 GAM 归因模型、短期浓度预报与 GAM-Multinomial 四级序次预警。",
-        )
-        reg_art, cls_art, X_reg_design, X_cls_design = load_inference_engines()
-
-        presets = {
-            "冬季静稳高湿雾霾": dict(station="Dongsi", month=12, pm25_today=195.0, rh=82.0, wspm=0.7, wd="S · 南风", temp=-1.0, pres=1024.0, rain=0.0, calm=0.75),
-            "西北强冷空气清除": dict(station="Dongsi", month=1, pm25_today=140.0, rh=25.0, wspm=4.2, wd="NW · 西北风", temp=-4.0, pres=1034.0, rain=0.0, calm=0.05),
-            "春季晴好通风": dict(station="Dingling", month=4, pm25_today=38.0, rh=38.0, wspm=2.4, wd="NNW · 北西北", temp=15.0, pres=1014.0, rain=0.0, calm=0.20),
-            "夏季高湿降雨湿沉降": dict(station="Aotizhongxin", month=7, pm25_today=65.0, rh=78.0, wspm=1.6, wd="SE · 东南风", temp=27.0, pres=1004.0, rain=15.0, calm=0.35),
-            "自定义气象配置": dict(station="Dongsi", month=11, pm25_today=95.0, rh=60.0, wspm=1.5, wd="SW · 西南风", temp=8.0, pres=1018.0, rain=0.0, calm=0.40),
-        }
-        preset_name = st.segmented_control(
-            "典型情景预设",
-            options=list(presets.keys()),
-            default="冬季静稳高湿雾霾",
-            label_visibility="collapsed",
-        ) or "冬季静稳高湿雾霾"
-        p_cfg = presets[preset_name]
-
-        col_in, col_out = st.columns([0.95, 1.32], gap="large")
+        render_section_heading("sliders","历史观测回放与气象情景模拟",
+            "选择真实站点日作基准。调整输入只用于课堂情景分析。四档概率、浓度和分位数来自同一预报分布。")
+        reg_art, X_reg_design = load_inference_engines()
+        ranges = s3["forecast_interval"]["coverage_by_group"]
+        render_science_note(f"次日浓度模型为 {reg_art['forecast_name']}。第 10–90 分位区间在留出年覆盖 {ranges['all']['coverage']:.1%}，"
+            f"实际重污染日仅覆盖 {ranges['above150']['coverage']:.1%}。模拟结果不用于发布预警或作健康判断。",warn=True)
+        available = valid_days(df[df.split=="test"]).dropna(subset=reg_art["forecast_features"])
+        options = {"冬季静稳高湿雾霾": (available.season=="Winter") & (available.RH>=70) & (available.PM25>150) & (available.WSPM<1.5),
+                   "西北强风": (available.wind_u>0) & (available.wind_v<0) & (available.WSPM>=3.5),
+                   "春季晴好通风": (available.season=="Spring") & (available.PM25<=35) & (available.WSPM>=2),
+                   "夏季高湿降雨":(available.season=="Summer") & (available.RAIN>1) & (available.RH>70),
+                   "自选站点日": available.PM25.notna()}
+        preset_name = st.segmented_control("历史情景",list(options),default=list(options)[0]) or list(options)[0]
+        base = available[options[preset_name]]
+        col_in,col_out = st.columns([.95,1.32],gap="large")
         with col_in:
-            with st.container(border=True):
-                st.markdown('<div style="font-size:0.92rem;font-weight:700;color:#0F172A;margin-bottom:0.45rem;">情景参数控制台</div>', unsafe_allow_html=True)
-                st_opts = dict(zip(meta["station"], meta["station_cn"] + " · " + meta["zone_cn"]))
-                station = st.selectbox("监测站点", list(st_opts.keys()), index=list(st_opts.keys()).index(p_cfg["station"]), format_func=lambda k: st_opts[k])
-                c_a, c_b = st.columns(2)
-                month = c_a.slider("观测月份", 1, 12, int(p_cfg["month"]))
-                pm25_today = c_b.slider("当日 PM2.5 (μg/m³)", 5.0, 400.0, float(p_cfg["pm25_today"]), 5.0)
-                rh = c_a.slider("相对湿度 RH (%)", 10.0, 98.0, float(p_cfg["rh"]), 1.0)
-                wspm = c_b.slider("平均风速 (m/s)", 0.2, 6.0, float(p_cfg["wspm"]), 0.1)
-                wd_label = st.selectbox("主导风向", list(WD_TO_DEG.keys()), index=list(WD_TO_DEG.keys()).index(p_cfg["wd"]))
-                temp = c_a.slider("日均气温 (°C)", -15.0, 35.0, float(p_cfg["temp"]), 0.5)
-                pres = c_b.slider("海平面气压 (hPa)", 995.0, 1042.0, float(p_cfg["pres"]), 0.5)
-                rain = c_a.slider("日降水量 (mm)", 0.0, 50.0, float(p_cfg["rain"]), 0.5)
-                calm = c_b.slider("静风小时占比", 0.0, 1.0, float(p_cfg["calm"]), 0.05)
-                policy_r = st.slider("政策成本比 r = C_FN / C_FP", 1.0, 10.0, 5.0, 0.5)
-
-        # 实时联合统计推理
-        deg = WD_TO_DEG[wd_label]
-        rad = np.deg2rad(deg)
-        wind_u = -wspm * np.sin(rad)
-        wind_v = -wspm * np.cos(rad)
-        doy = int((month - 0.5) * 30.4)
-        heating = 1 if (month in [11, 12, 1, 2, 3]) else 0
-
-        med = cls_art["feature_medians"]
-        row = {
-            "station": station, "time_year": 3.5, "dayofyear": doy, "heating_season": heating, "is_weekend": 0,
-            "log_PM25": np.log1p(pm25_today), "PM25_lag1": pm25_today * 0.92,
-            "PM25_roll3_mean": pm25_today * 0.90, "PM25_roll7_mean": pm25_today * 0.85,
-            "PM25_diff_1d": pm25_today * 0.08, "PM10": pm25_today * 1.35,
-            "NO2": max(15.0, 22.0 + 0.35 * pm25_today),
-            "SO2": max(3.0, 6.0 + 0.12 * pm25_today * (1.4 if heating else 0.7)),
-            "CO": max(300.0, 500.0 + 11.5 * pm25_today), "O3": med["O3"],
-            "TEMP": temp, "TEMP_range": 9.0 if calm < 0.5 else 5.5,
-            "PRES": pres, "RH": rh, "WSPM": wspm, "wind_u": wind_u, "wind_v": wind_v,
-            "calm_ratio": calm, "log_rain": np.log1p(rain), "PRES_change_1d": 0.0, "TEMP_change_1d": 0.0,
-            "sin_doy": np.sin(2 * np.pi * doy / 365.25), "cos_doy": np.cos(2 * np.pi * doy / 365.25),
-        }
-        sim_df = pd.DataFrame([row])
+            stations = dict(zip(meta.station,meta.station_cn))
+            station = st.selectbox("监测站点",sorted(base.station.unique()),format_func=stations.get)
+            choose = base[base.station==station].set_index("date").sort_index()
+            day = st.selectbox("输入日期",choose.index.tolist(),format_func=lambda t:t.strftime("%Y-%m-%d"))
+            original = choose.loc[day]
+            row = original.to_dict()
+            st.caption("开启调整后可修改当日条件，滞后量和其他污染物保持该站当日记录。")
+            custom = st.checkbox("调整情景输入",key="custom_inputs")
+            if custom:
+                key = f"{station}-{day.date()}"
+                for field,label,lim in [("PM25","PM2.5",650.),("TEMP","气温 °C",45.),("RH","湿度 %",100.),
+                                        ("PRES","气压 hPa",1060.),("WSPM","风速 m/s",12.),("RAIN","降雨 mm",300.),
+                                        ("calm_ratio","静风比例",1.),("TEMP_range","日温差 °C",50.)]:
+                    low = {"TEMP":-40.,"PRES":900.}.get(field,0.)
+                    row[field] = st.number_input(label,low,max(lim,float(original[field])),float(original[field]),
+                                                  step=.01 if field=="calm_ratio" else .1,key=key+field)
+                wd = st.selectbox("风向",["保留观测风向"]+list(WD_TO_DEG),key=key+"wd")
+                if wd in WD_TO_DEG:
+                    rad=np.deg2rad(WD_TO_DEG[wd])
+                    row["wind_u"],row["wind_v"]=-row["WSPM"]*np.sin(rad),-row["WSPM"]*np.cos(rad)
+                elif row["WSPM"]!=original.WSPM:
+                    scale=row["WSPM"]/max(original.WSPM,1e-6)
+                    row["wind_u"]*=scale
+                    row["wind_v"]*=scale
+                for var,logvar in [("PM25","log_PM25"),("RAIN","log_rain")]:
+                    if row[var]!=original[var]:
+                        row[logvar]=np.log1p(row[var])
+                for var,delta in [("PM25","PM25_diff_1d"),("TEMP","TEMP_change_1d"),("PRES","PRES_change_1d")]:
+                    row[delta]+=row[var]-original[var]
+            st.caption(f"当日 PM2.5 {row['PM25']:.1f} μg/m³，湿度 {row['RH']:.1f}%，风速 {row['WSPM']:.1f} m/s")
+            policy_r=st.slider("假设代价比 r",1,10,5)
+        wind_u,wind_v=row["wind_u"],row["wind_v"]
+        sim_df=pd.DataFrame([row])
 
         sim_reg = sim_df.copy()
         for col, (lo, hi) in reg_art["train_clip_bounds"].items():
             sim_reg[col] = sim_reg[col].clip(lo, hi)
         Xg_reg = patsy.build_design_matrices([X_reg_design], sim_reg, return_type="dataframe")[0]
         eta_reg = float((Xg_reg.values @ reg_art["gam_params"]).ravel()[0])
-        gam_met_pm25 = float(np.clip(np.exp(eta_reg) * reg_art["gam_smear"] - 1.0, 0.0, 600.0))
+        gam_met_pm25 = float(np.clip(np.exp(eta_reg) * reg_art["gam_smear"] - 1.0, 0.0, None))
 
-        fc_log = float(reg_art["forecast_model"].predict(sim_df)[0])
-        fc_pm25 = float(np.clip(np.exp(fc_log) * reg_art["forecast_smear"] - 1.0, 0.0, 600.0))
-        fc_low = float(np.clip(np.exp(fc_log - 1.28 * reg_art["forecast_resid_std"]) - 1.0, 0.0, 600.0))
-        fc_high = float(np.clip(np.exp(fc_log + 1.28 * reg_art["forecast_resid_std"]) - 1.0, 0.0, 600.0))
+        point, low, high, probs=distribution(reg_art,sim_df)
+        fc_pm25, fc_low, fc_high, p4=point[0],low[0],high[0],probs[0]
+        p_heavy=p4[-1]
+        p_star=1/(1+policy_r)
+        lv=PM_LEVELS[int(np.argmax(p4))]
+        status_label,status_icon=("超过模拟阈值",ICONS["alert"]) if p_heavy>=p_star else ("低于模拟阈值",ICONS["check"])
+        adv=[("预测日期",str((day+pd.Timedelta(days=1)).date())),
+             ("输入来源","修改后的假设条件" if custom else "历史观测与滞后特征"),
+             ("判定口径","次日 PM2.5 日均浓度超过 150 μg/m³")]
 
-        sim_cls = sim_df.copy()
-        for col, (lo, hi) in cls_art["train_clip_bounds"].items():
-            sim_cls[col] = sim_cls[col].clip(lo, hi)
-        Xg_cls = patsy.build_design_matrices([X_cls_design], sim_cls, return_type="dataframe")[0]
-        Xg_cls_s = cls_art["gam_scaler"].transform(Xg_cls.iloc[:, 1:])
-        p_heavy = float(cls_art["gam_logit_binary"].predict_proba(Xg_cls_s)[0, 1])
-        p4 = cls_art["gam_multinomial_4class"].predict_proba(Xg_cls_s)[0]
-        p_star = 1.0 / (1.0 + policy_r)
-
-        # 结合四级序次最大概率等级与重污染预警概率统一风险卡语义色阶
-        pred_grade_idx = int(np.argmax(p4))
-        lv = AQI_LEVELS[3] if p_heavy >= max(0.50, p_star) else AQI_LEVELS[pred_grade_idx]
-        if p_heavy >= max(0.50, p_star):
-            status_label, status_icon = "高危重污染预警", ICONS["alert"]
-            adv = [
-                ("应急减排管控", "立即启动工业源错峰限产、施工工地停工与重型柴油车限行。"),
-                ("敏感人群防护", "建议中小学暂停户外体育活动，老人儿童佩戴 KN95 防护口罩。"),
-                ("气象扩散研判", "静稳高湿条件下二次气溶胶快速累积，需持续跟踪冷锋到达时间。"),
-            ]
-        elif p_heavy >= p_star:
-            status_label, status_icon = "代价最优预警触发", ICONS["alert"]
-            adv = [
-                ("分级预警响应", f"重污染概率 ({p_heavy*100:.1f}%) 已超过最优阈值 ({p_star*100:.1f}%)，建议提前发布健康提示。"),
-                ("重点源巡查", "加强扬尘与餐饮油烟监管，抑制本地一次颗粒物叠加。"),
-                ("出行通风建议", "午后扩散条件较好时短时通风，早晚高湿时段减少室外剧烈运动。"),
-            ]
-        else:
-            status_label, status_icon = "扩散良好 · 无需应急", ICONS["check"]
-            adv = [
-                ("治理成本节约", f"重污染概率 ({p_heavy*100:.1f}%) 低于阈值 ({p_star*100:.1f}%)，无需启动停产限行。"),
-                ("户外活动适宜", "大气边界层扩散通畅，常规户外运动与自然通风安全。"),
-                ("常规监测保持", "维持国控站点常规小时监测与区域传输动态跟踪。"),
-            ]
 
         with col_out:
             # IQAir 风格英雄级预报风险卡
@@ -1268,19 +1214,19 @@ def main():
                 <div class="forecast-hero" style="border-color:{lv['border']};">
                     <div class="forecast-hero-top" style="background:{lv['bg']};color:{lv['color']};">
                         <div>
-                            <div style="font-size:0.78rem;font-weight:600;opacity:0.9;">次日预期日均 PM2.5（80% 预测区间 {fc_low:.0f}–{fc_high:.0f} μg/m³）</div>
+                            <div style="font-size:0.78rem;font-weight:600;opacity:0.9;">次日预期日均 PM2.5（第 10–90 分位 {fc_low:.0f}–{fc_high:.0f} μg/m³）</div>
                             <div class="forecast-big-num">{fc_pm25:.1f}<span class="forecast-unit">μg/m³</span></div>
                         </div>
                         <div style="text-align:right;">
                             <div class="forecast-badge" style="background:{lv['color']};color:#FFFFFF;">{status_icon}<span>{status_label}</span></div>
                             <div style="font-size:0.80rem;font-weight:600;margin-top:0.35rem;font-variant-numeric:tabular-nums;">
-                                预期等级：{lv['name']} · 重污染概率 {p_heavy*100:.1f}% (阈值 {p_star*100:.1f}%)
+                                概率最高的档位 {lv['name']} · 重污染概率 {p_heavy*100:.1f}% (阈值 {p_star*100:.1f}%)
                             </div>
                         </div>
                     </div>
                     <div class="forecast-hero-body">
                         <div style="display:flex;justify-content:space-between;align-items:center;font-size:0.82rem;color:#475569;margin-bottom:0.3rem;font-variant-numeric:tabular-nums;">
-                            <span><strong>GAM 纯气象条件潜在负荷（剥离前日惯性）：</strong><span style="color:#0F172A;font-weight:700;">{gam_met_pm25:.1f} μg/m³</span></span>
+                            <span><strong>同日 GAM 条件估计 </strong><span style="color:#0F172A;font-weight:700;">{gam_met_pm25:.1f} μg/m³</span></span>
                             <span>风矢量 (u, v) = ({wind_u:+.2f}, {wind_v:+.2f}) m/s</span>
                         </div>
                         <div class="advisory-grid">{adv_html}</div>
@@ -1290,9 +1236,9 @@ def main():
                 unsafe_allow_html=True,
             )
 
-            # 4 级序次概率条形图（采用 GB 3095-2012 功能色阶）
+            st.caption("此处概率由次日浓度模型的校准误差分布推算，与预警页独立训练的 GAM-Logit 分开评估。")
             grade_names = ["优 (≤35)", "良 (35–75)", "轻中度 (75–150)", "重度+ (>150)"]
-            grade_cols = [x["color"] for x in AQI_LEVELS]
+            grade_cols = [x["color"] for x in PM_LEVELS]
             fig_p4 = go.Figure(go.Bar(
                 y=grade_names,
                 x=p4 * 100.0,
@@ -1303,7 +1249,7 @@ def main():
                 textfont=dict(size=12, color="#0F172A"),
             ))
             fig_p4.update_yaxes(autorange="reversed")
-            style_plotly(fig_p4, height=300, title="次日 4 级空气质量序次概率分布（GAM-Multinomial）")
+            style_plotly(fig_p4, height=300, title="次日 PM2.5 四档概率")
             fig_p4.update_xaxes(title_text="预测概率 (%)", range=[0, max(float(p4.max()) * 100 + 18, 40)])
             st.plotly_chart(fig_p4, width="stretch")
 
