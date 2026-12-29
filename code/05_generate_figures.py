@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """
 05_generate_figures.py
-生成 10 张 300 DPI 学术出版级中文可视化图表（同时供项目报告 Word/PDF 与答辩 PPT 使用）
+生成项目报告与答辩演示文稿所需的 10 张统计分析图表（300 DPI）。
 """
 
 import json
@@ -676,8 +676,8 @@ def fig10_cost_sensitive_dca(s4):
     ax2_r.set_ylim(25, 105)
 
     ax2.set_xticks(x)
-    ax2.set_xticklabels([f"r={r}\n(p*={1/(1+r):.2f})" for r in r_vals], fontsize=8.8)
-    ax2.set_xlabel("站点日漏报与误报代价比 r = C_FN / C_FP", fontsize=10, fontweight="bold")
+    ax2.set_xticklabels([f"r={r}\n({1/(1+r):.2f})" for r in r_vals], fontsize=8.2)
+    ax2.set_xlabel("站点日漏报与误报代价比 r（括号内为理论阈值 p*）", fontsize=10, fontweight="bold")
     ax2.set_ylabel("平均站点日加权代价", fontsize=10, fontweight="bold", color=PALETTE["navy"])
     r5_row = cost_df[cost_df["cost_ratio_FN_to_FP"] == 5].iloc[0]
     ax2.set_title(
@@ -696,7 +696,7 @@ def fig10_cost_sensitive_dca(s4):
 
 def main():
     df, meta, s1, s2, s3, s4 = load_all_data()
-    print("Generating 10 publication-grade figures (300 DPI)...")
+    print("Generating 10 statistical figures (300 DPI)...")
     fig01_spatial_temporal_eda(df, s2)
     fig02_missing_vif_corr(s2)
     fig03_ols_assumption_diagnostics(df, s1, s2, s3)

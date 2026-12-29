@@ -334,6 +334,7 @@ def run_classification_pipeline():
     cost_df.to_csv(METRICS_DIR / "cost_sensitive_thresholds.csv", index=False)
     scored = test_df[["station", "date", "target_date", "heavy_poll_next"]].copy()
     scored["probability"] = p_main
+    scored["logistic"] = p_lr
     scored.to_csv(METRICS_DIR / "warning_holdout.csv",index=False)
 
     # DCA 决策曲线净获益（阈值 0.02 至 0.65）
@@ -458,6 +459,14 @@ def run_classification_pipeline():
     p4_hgb = hgb4.predict_proba(test_df)
     ord_probs["HistGB"] = p4_hgb
     ord_results.append(eval_ordinal_model("HistGradientBoosting (4 级黑盒)", "非参数黑盒对照", y_ord_te, p4_hgb))
+
+    # 7. 同特征集受控对照：将 LDA、QDA 限定在与有序和多项 Logit 相同的 16 项输入，隔离特征维度差异
+    for label, clf in [
+        ("LDA 同特征 (16 项)", LinearDiscriminantAnalysis()),
+        ("QDA 同特征 (16 项)", QuadraticDiscriminantAnalysis(reg_param=0.1)),
+    ]:
+        proba = clf.fit(X_ord_tr_df, y_ord_tr).predict_proba(X_ord_te_df)
+        ord_results.append(eval_ordinal_model(label, "16 项同特征对照", y_ord_te, proba))
 
     ord_df = pd.DataFrame(ord_results)
     ord_df.to_csv(METRICS_DIR / "ordinal_classification_comparison.csv", index=False, encoding="utf-8-sig")

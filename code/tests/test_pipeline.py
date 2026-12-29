@@ -236,6 +236,32 @@ class Pipeline(unittest.TestCase):
         stored = csv("forecast_holdout").iloc[::29]
         np.testing.assert_allclose(np.c_[mean,low,high,p[:,3]],stored[["prediction","lower","upper","p_heavy"]],atol=1e-6)
 
+    def test_paired_decisions_and_stratified_intervals(self):
+        paired = csv("paired_holdout")
+        warn = csv("warning_holdout")
+        fc = csv("forecast_holdout")
+        self.assertEqual(len(paired), self.s4["test_n"])
+        self.assertIn("logistic", warn.columns)
+        for key in ("station", "date", "target_date"):
+            self.assertTrue(paired[key].equals(warn[key]))
+            self.assertTrue(paired[key].equals(fc[key]))
+        groups = csv("calibration_groups")
+        self.assertEqual(len(groups), 12)
+        self.assertTrue((groups.n >= 20).all())
+        self.assertEqual(int(groups.n.sum()), self.s3["forecast_interval"]["n_calibration"])
+        iv = csv("interval_comparison").set_index(["method", "subset"])
+        self.assertGreater(iv.loc[("stratified", "heavy"), "coverage"], iv.loc[("pooled", "heavy"), "coverage"])
+        self.assertGreater(iv.loc[("stratified", "winter"), "coverage"], iv.loc[("pooled", "winter"), "coverage"])
+        self.assertLess(iv.loc[("stratified", "all"), "score"], iv.loc[("pooled", "all"), "score"])
+        dec = csv("decision_comparison")
+        self.assertEqual(len(dec), 30)
+        r5_gam = dec[(dec.ratio == 5) & (dec.model == "GAM-Logit")].iloc[0]
+        r5_cost = csv("cost_sensitive_thresholds").set_index("cost_ratio_FN_to_FP").loc[5]
+        self.assertEqual((int(r5_gam.TP), int(r5_gam.FP), int(r5_gam.FN)), (int(r5_cost.TP), int(r5_cost.FP), int(r5_cost.FN)))
+        ord_models = csv("ordinal_classification_comparison")
+        self.assertIn("LDA 同特征 (16 项)", ord_models.model.tolist())
+        self.assertIn("QDA 同特征 (16 项)", ord_models.model.tolist())
+
 
 class StreamlitViews(unittest.TestCase):
     def test_all_controls(self):

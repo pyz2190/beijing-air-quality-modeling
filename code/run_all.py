@@ -8,7 +8,7 @@ import sys
 from release import ROOT, package, update_readme
 
 STEPS = ["01_data_prep.py", "02_eda_diagnostics.py", "03_regression_models.py",
-         "04_classification_models.py", "05_generate_figures.py"]
+         "04_classification_models.py", "validation.py", "05_generate_figures.py"]
 
 
 def main():
