@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'">
+<title>北京 PM2.5 次日预警回放 · 第 15 组</title>
+<style>
+:root{--ink:#132e41;--soft:#506a7b;--green:#006f63;--red:#ae3d1b;--line:#d6e2e5;--paper:#fff}
+*{box-sizing:border-box}body{margin:0;font:15px/1.53 "Segoe UI","Microsoft YaHei",sans-serif;color:var(--ink);background:#eff4f4;font-variant-numeric:tabular-nums}
+header{background:#112f42;color:white;border-top:5px solid #26baa6}main,.top,footer{width:min(1330px,94%);margin:auto}
+.top,.between,.filters,.line,.prob{display:flex;justify-content:space-between;align-items:center;gap:12px}
+.top{padding:20px 0}.top span{color:#a5dcda;font-size:14px}.top p{margin:0;text-align:right;color:#d7e9ee}
+h1,h2,h3,p{margin:0}h1{font-size:clamp(22px,2vw,32px);letter-spacing:.02em}h2{font-size:20px}h3{font-size:16px;margin:17px 0 8px}strong{font-weight:650}
+main{display:grid;grid-template-columns:1fr 1fr;gap:18px;margin:20px auto 12px}
+section,details{background:#fff;padding:clamp(17px,1.65vw,26px);border:1px solid var(--line);border-radius:10px;min-width:0}
+button,select,input{font:inherit;color:inherit;accent-color:var(--green);cursor:pointer}
+button,select{border:1px solid #b4c9ce;background:white;border-radius:5px;padding:6px 11px}
+:focus-visible{outline:3px solid #e3901e;outline-offset:2px}button:hover,select:hover{border-color:var(--green)}
+button[aria-pressed=true]{color:#fff;background:#006f63;border-color:#006f63}#reset{padding:4px 12px;font-size:14px}
+small,.muted,footer{color:var(--soft);font-size:13px}.band{margin:15px 0;background:#e8f5f2;padding:12px 17px;border-radius:6px}
+.band b{font-size:23px;color:var(--green)}.band label{font-size:15px;font-weight:600}input[type=range]{width:100%;margin:10px 0 0}
+.line{gap:8px}table{width:100%;border-collapse:collapse;white-space:nowrap;text-align:right;font-size:14px}
+.scroll{overflow:auto}th,td{padding:9px 7px;border-bottom:1px solid var(--line)}th{font-size:13px;color:var(--soft);background:#f2f6f7}
+th:first-child,td:first-child{text-align:left}tr:last-child td{border:0}tbody tr:nth-child(2){color:var(--green);font-weight:650}
+#work{margin-top:16px;line-height:1.75}.note{border-left:3px solid #0d9384;padding:4px 12px;margin-top:14px;background:#f3f8f8}
+.filters{margin:14px 0 8px;flex-wrap:wrap;gap:7px;justify-content:flex-start}.filters label{font-size:14px}
+select{padding:6px;font-size:14px}.filters button{font-size:13px}#presets{display:flex;gap:5px;flex-wrap:wrap}#presets button{font-size:13px;padding:5px 8px}
+.num{display:flex;gap:18px;justify-content:space-between;margin:17px 0 9px;padding:12px 0;border-top:1px solid var(--line);border-bottom:1px solid var(--line)}
+.num strong{display:block;font-size:clamp(21px,1.85vw,27px)}.num small{display:block}.num>div:last-child{text-align:right}
+.prob{display:grid;grid-template-columns:100px minmax(60px,1fr) 62px 65px;gap:8px;margin:13px 0;line-height:21px}
+.prob b{text-align:right}.prob .bad{color:var(--red)}.prob .good{color:var(--green)}
+.track{height:13px;background:#edf2f4;position:relative}.fill{height:100%;background:#15877b}.fill.warn{background:#d56334}
+.cut{position:absolute;top:-4px;height:21px;border-left:2px dashed #172f45}
+.scale{display:grid;grid-template-columns:96px 1fr;gap:4px;font-size:14px;margin-top:13px}.scale strong{color:#006f63}
+details{grid-column:1/-1;padding:14px 22px}summary{cursor:pointer;font-weight:600}details p{margin:9px 0}footer{display:flex;justify-content:space-between;gap:12px;margin-bottom:19px}
+@media(min-width:1021px) and (max-height:880px){
+.top{padding:9px 0}h1{font-size:24px}.top span{font-size:13px}
+main{margin-top:12px;gap:12px}section{padding:14px 18px}.band{margin:9px 0;padding:6px 12px}
+h3{margin:9px 0 6px}th,td{padding:5px 7px}#work,.note{margin-top:9px}.filters,.num{margin-top:10px}
+.num{padding:8px 0}.prob{margin:10px 0}.band b{font-size:20px}.scale{margin-top:6px}
+}
+@media(max-width:1020px){main{grid-template-columns:1fr}body{font-size:14px}.top{align-items:flex-start;flex-wrap:wrap}.top p{text-align:left}.prob{grid-template-columns:88px 1fr 57px 59px}footer{flex-wrap:wrap}.line{flex-wrap:wrap}}
+@media(max-width:520px){.num{gap:8px}.num small{font-size:11px}.num strong{font-size:19px}main{width:97%}section{padding:14px}td,th{padding:8px 5px}.prob{font-size:13px;gap:3px}.band{padding:10px 12px}}
+</style>
+</head>
+<body>
+<header><div class="top"><div><span>第 15 组　 /　 统计分析与建模</span><h1>北京 PM2.5 次日预警回放</h1></div><p>留出期　2016.03 – 2017.02<br><span id="meta"></span></p></div></header>
+<main>
+<section><div class="between"><h2>漏报与误报的取舍</h2><button id="reset">恢复默认</button></div>
+<div class="band"><div class="line"><label for="ratio">漏报代价是误报的 <b id="r"></b> 倍</label><div>阈值 <b id="cut"></b></div></div>
+<input type="range" id="ratio" min="1" max="10" step="1" value="5">
+<div class="line muted"><span>1 倍</span><span>10 倍</span></div></div>
+<div class="between"><h3>留出年全部站点</h3><small>损失 = 漏报数 × 倍数 + 误报数</small></div>
+<div class="scroll"><table><thead><tr><th>模型</th><th>漏报</th><th>误报</th><th>召回率</th><th>报警天数</th><th>损失</th></tr></thead><tbody id="totals"></tbody></table></div>
+<div id="work" aria-live="polite"></div><p class="note" id="trade"></p>
+<h3>区间校准的实际效果</h3>
+<div class="scroll"><table><thead><tr><th>目标日</th><th>原覆盖率</th><th>分组覆盖率</th><th>平均宽度变化</th></tr></thead><tbody id="intervals"></tbody></table></div>
+<p class="muted">区间取第 10 和 90 分位。分组依据是目标季节和预测水平，实测重污染只用于事后比较。</p>
+</section>
+<section><div class="between"><h2>查看单个站点日</h2><small>日均浓度单位为 μg/m³</small></div>
+<div class="filters"><label>站点 <select id="station"></select></label><label>目标日 <select id="day"></select></label><button id="next">下一条分歧</button></div>
+<div id="presets"></div><div id="case" aria-live="polite"></div>
+</section>
+<details><summary>模型如何计算概率？为什么同一天的结果会不同？</summary>
+<p>普通 Logistic 和 GAM-Logit 直接拟合次日浓度超过 150 μg/m³ 的概率，后者加入样条和风场交互。岭回归用前两年拟合对数浓度，再叠加第三年的误差，计算浓度超过 150 的比例。三种方法用同一组末年站点日评分。</p>
+<p>达到阈值 1/(1+r) 就发出模拟预警。报警天数按当天至少一站触发统计。分组区间把第三年按四季及预测值三等分划为 12 组，只调整区间端点。下一条分歧依次定位当前阈值下 GAM-Logit 与岭回归判断不同的站点日。</p></details>
+</main>
+<footer><span>数据来自 UCI Beijing Multi-Site Air Quality　·　历史回测</span><span>本页离线运行，调整气象条件请使用完整原型。</span></footer>
+<script type="application/json" id="payload"><!-- CA_DATA --></script>
+<script>
+"use strict";
+const {rows,presets}=JSON.parse(document.getElementById("payload").textContent)
+const $=id=>document.getElementById(id), val=n=>n.toFixed(2), pct=x=>(100*x).toFixed(2)+"%", num=n=>n.toLocaleString("en-US")
+const models=["Logistic","GAM-Logit","岭回归"]
+const sites=[...new Set(rows.map(a=>a[0]))]
+let index=presets[0][1],diff=[]
+$("meta").textContent=sites.length+" 个站点　·　"+new Set(rows.map(a=>a[2])).size+" 个目标日　·　"+num(rows.length)+" 条记录"
+sites.forEach(s=>$("station").add(new Option(s,s)))
+for(const [label,id] of presets){
+ let btn=document.createElement("button")
+ btn.textContent=label
+ btn.onclick=()=>choose(id)
+ $("presets").append(btn)
+}
+function choose(id){
+ index=id
+ const site=rows[id][0]
+ $("station").value=site
+ $("day").replaceChildren()
+ rows.forEach((a,i)=>{if(a[0]===site)$("day").add(new Option(a[2],i))})
+ $("day").value=id
+ draw()
+}
+function aggregate(i,t){
+ let fp=0,fn=0,tp=0,dates=new Set()
+ for(const a of rows){
+  if(a[i]>=t){dates.add(a[2]);if(a[5])tp++;else fp++}
+  else if(a[5])fn++
+ }
+ return {fp,fn,tp,days:dates.size,recall:tp/(tp+fn)}
+}
+function draw(){
+ const ratio=+$("ratio").value, t=1/(1+ratio)
+ $("r").textContent=ratio
+ $("cut").textContent=pct(t)
+ const results=[6,7,8].map(i=>aggregate(i,t))
+ $("totals").innerHTML=results.map((s,i)=>"<tr><td>"+models[i]+"</td><td>"+s.fn+"</td><td>"+s.fp+"</td><td>"+pct(s.recall)+"</td><td>"+s.days+"</td><td>"+(s.fn*ratio+s.fp)+"</td></tr>").join("")
+ const g=results[1],base=aggregate(7,.5)
+ diff=rows.map((r,i)=>i).filter(i=>(rows[i][7]>=t)!==(rows[i][8]>=t))
+ $("next").disabled=!diff.length
+ $("work").innerHTML="<strong>GAM-Logit</strong> 共发出 <b>"+num(g.tp+g.fp)+"</b> 条预警，命中 "+g.tp+" 条，精确率 "+pct(g.tp/(g.tp+g.fp))+"。与岭回归判定不同的记录有 <b>"+diff.length+"</b> 条。"
+ $("trade").textContent=ratio===1?"当前采用 0.50 基准阈值，漏报和误报的代价相同。":"与 0.50 阈值相比，GAM-Logit 少漏报 "+(base.fn-g.fn)+" 次，多误报 "+(g.fp-base.fp)+" 次。至少一站报警的天数由 "+base.days+" 天增至 "+g.days+" 天。"
+ const a=rows[index]
+ Array.from($("presets").children).forEach((b,i)=>b.setAttribute("aria-pressed",String(index===presets[i][1])))
+ let part='<div class="num">'+["输入日浓度","次日预测均值","次日实测"].map((v,i)=>"<div><small>"+v+"</small><strong>"+val(a[[3,9,4][i]])+"</strong></div>").join("")+"</div>"
+ part+='<p class="muted">'+a[1]+" 输入，PM2.5 有效 "+a[14]+" 小时"+(a[15]?"，使用插补值":"")+"。目标日 "+a[2]+"，"+(a[5]?"超过":"未超过")+" 150 μg/m³。</p>"
+ part+='<h3>超过 150 的概率</h3><div class="muted">虚线为当前阈值 '+pct(t)+"，达到或超过时报警。</div>"
+ for(let i=0;i<3;i++){
+  const p=a[i+6],alert=p>=t, correct=alert===Boolean(a[5])
+  const verdict=alert?(a[5]?"命中":"误报"):(a[5]?"漏报":"正确排除")
+  part+='<div class="prob"><span>'+models[i]+'</span><div class="track"><div class="fill '+(alert?"warn":"")+'" style="width:'+pct(p)+'"></div><i class="cut" style="left:'+pct(t)+'"></i></div><b>'+pct(p)+'</b><b class="'+(correct?"good":"bad")+'">'+verdict+'</b></div>'
+ }
+ part+='<h3>岭回归的 80% 预测区间</h3><div class="scale">'
+ for(const [name,i] of [["原区间",10],["分组后",12]]){
+  part+="<span>"+name+"</span><span>"+val(a[i])+" – "+val(a[i+1])+"　<strong>"+(a[4]<a[i]?"低于下界":a[4]>a[i+1]?"高于上界":"区间内")+"</strong></span>"
+ }
+ part+='</div><p class="note">该日预测均值的绝对误差为 '+val(Math.abs(a[4]-a[9]))+' μg/m³。'+((a[7]>=t)!==(a[8]>=t)?"GAM-Logit 和岭回归给出了不同的警报判断。":"GAM-Logit 和岭回归在当前阈值下判定一致。")+'</p>'
+ $("case").innerHTML=part
+}
+const segments=[["全部",a=>true],["实测重污染",a=>a[5]],["春季",a=>[3,4,5].includes(+a[2].slice(5,7))],["冬季",a=>[12,1,2].includes(+a[2].slice(5,7))]]
+$("intervals").innerHTML=segments.map(([name,predicate])=>{
+ const group=rows.filter(predicate),coverage=i=>pct(group.filter(a=>a[4]>=a[i]&&a[4]<=a[i+1]).length/group.length)
+ const change=group.reduce((s,a)=>s+a[13]-a[12]-a[11]+a[10],0)/group.length
+ return "<tr><td>"+name+"</td><td>"+coverage(10)+"</td><td>"+coverage(12)+"</td><td>"+(change>0?"+":"")+val(change)+" μg/m³</td></tr>"
+}).join("")
+$("station").onchange=()=>choose(rows.findIndex(a=>a[0]===$("station").value))
+$("day").onchange=()=>{index=+$("day").value;draw()}
+$("ratio").oninput=draw
+$("next").onclick=()=>choose(diff.find(i=>i>index)??diff[0])
+$("reset").onclick=()=>{$("ratio").value=5;choose(presets[0][1])}
+choose(index)
+</script>
+</body></html>

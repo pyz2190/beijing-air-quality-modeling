@@ -1,8 +1,7 @@
 # -*- coding: utf-8 -*-
 """
 validation.py
-在同一批独立留出目标日（4,251 条）上执行跨模型预警一致性配对对照与“季节 × 预测水平”12 组分层预测区间校准评估。
-前两年拟合权重与第三年（2015.03–2016.02）样本外校准边界完全冻结，绝不触碰第四年测试标签。
+在同一批站点日上比较预警损失和两套预测区间。前两年拟合岭回归，第三年估计分组与误差分位数，第四年评分。
 """
 from pathlib import Path
 
@@ -110,7 +109,9 @@ def export():
     train, test = next_day(read_panel(ROOT / "data"), engine["forecast_features"])
     cal = train[train.target_date.ge("2015-03-01")]
     params, group, limits = grouped_intervals(engine, cal, test[["station", "target_date"] + engine["forecast_features"]])
-    base = test[KEY + ["PM25", "PM25_valid_hrs", "PM25_imputed"]].copy()
+    # 外连接可能改变行序，原始标签随键一同保留到配对完成。
+    base = test[KEY + ["PM25", "PM25_valid_hrs", "PM25_imputed", "heavy_poll_next"]].copy()
+    base = base.rename(columns={"heavy_poll_next": "label"})
     base["group"] = group
     base["group_lower"], base["group_upper"] = limits.T
     for name in ("warning_holdout", "forecast_holdout"):
@@ -118,7 +119,7 @@ def export():
         base = base.merge(frame, on=KEY, how="outer", validate="one_to_one", indicator=True)
         if not base.pop("_merge").eq("both").all():
             raise ValueError("次日浓度预报与分类预警目标日不一致")
-    if not base.heavy_poll_next.eq(test.heavy_poll_next.to_numpy()).all():
+    if not base.heavy_poll_next.eq(base.pop("label")).all():
         raise ValueError("重污染标签不一致")
     for name, frame in [
         ("calibration_groups", params),

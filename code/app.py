@@ -49,7 +49,7 @@ PM_LEVELS = [
     {"grade": 3, "name": "重度及以上", "range": "> 150", "color": "#B91C1C", "bg": "#FEF2F2", "border": "#FCA5A5"},
 ]
 
-# 页面线性 SVG 图标定义
+# 统一线性 SVG 图标库（1.75px 描边，杜绝 Emoji 替代图标系统）
 ICONS = {
     "brand": '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#0F766E" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M8 14.5c1.5-2 3.5-2 5 0s3.5 2 5 0"/><path d="M6 10.5c1.5-2 3.5-2 5 0s3.5 2 5 0"/></svg>',
     "map": '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polygon points="1 6 1 22 8 18 16 22 23 18 23 2 16 6 8 2 1 6"/><line x1="8" y1="2" x2="8" y2="18"/><line x1="16" y1="6" x2="16" y2="22"/></svg>',
@@ -170,7 +170,7 @@ def inject_design_system():
             font-weight: 600 !important;
         }
 
-        /* 顶部页眉容器 */
+        /* 顶部观测台页眉（干净纯白表面，无廉价渐变条） */
         .obs-topbar {
             background: var(--bg-surface);
             border: 1px solid var(--border-subtle);
@@ -238,7 +238,7 @@ def inject_design_system():
             display: inline-block;
         }
 
-        /* 核心指标卡片网格 */
+        /* 统一遥测指标卡（全边框，无左竖条，等宽数字） */
         .metric-grid {
             display: grid;
             grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -560,9 +560,9 @@ def load_data_and_metrics():
     tables = {
         "raw": pd.read_csv(DATA_DIR/"beijing_daily_panel_raw.csv.xz", parse_dates=["date"],
                            usecols=["date","station","PM25"]).rename(columns={"PM25":"raw_pm25"}),
-        "decisions": pd.read_csv(METRICS_DIR / "decision_comparison.csv"),
-        "paired": pd.read_csv(METRICS_DIR / "paired_holdout.csv"),
-        "intervals": pd.read_csv(METRICS_DIR / "interval_comparison.csv"),
+        "decisions": pd.read_csv(METRICS_DIR/"decision_comparison.csv"),
+        "paired": pd.read_csv(METRICS_DIR/"paired_holdout.csv"),
+        "intervals": pd.read_csv(METRICS_DIR/"interval_comparison.csv"),
         "folds": pd.read_csv(METRICS_DIR/"forecast_rolling_cv.csv"),
         "binary_or": pd.read_csv(METRICS_DIR/"binary_logit_odds_ratios.csv"),
         "station_stats": pd.read_csv(METRICS_DIR / "station_descriptive_stats.csv"),
@@ -697,51 +697,39 @@ def show_forecast_selection(folds, reg):
 def render_comparison(tables, ratio, meta):
     decisions = tables["decisions"].query("ratio == @ratio").copy()
     sample = tables["paired"]
-    p = 1.0 / (1.0 + ratio)
-    st.markdown(
-        f"**三种模型同样本预警对照**　与第一标签页共用代价比 r = {ratio}（贝叶斯最优阈值 p* = {p:.2%}）。"
-        f"在同一批 {len(sample):,} 个独立留出站点日上，统一按 `r × 漏报数 + 误报数` 核算加权损失："
-    )
-    shown = decisions[["model", "FN", "FP", "TP", "alert_days", "loss", "disagree_gam"]].copy()
-    shown.columns = ["模型", "漏报", "误报", "命中", "预警天数", "加权损失", "与 GAM-Logit 判定差异"]
-    st.dataframe(shown, hide_index=True, width="stretch")
-    st.caption("二元 Logistic 与 GAM-Logit 直接对次日超标概率建模；岭回归（历史回放页分布引擎）先预测对数浓度再由第三年经验残差折算超标概率。")
-
-    stats_iv = tables["intervals"].set_index(["method", "subset"])
-    left, right = st.columns([1.22, 1.0], gap="large")
+    p = 1/(1+ratio)
+    st.markdown(f"**三种模型的预警结果**　与第一个标签页共用代价比 r = {ratio}，当前阈值为 {p:.2%}。"
+                f"在同样的 {len(sample):,} 个站点日上，按 r × 漏报数 + 误报数计算损失。")
+    shown = decisions[["model","FN","FP","TP","alert_days","loss","disagree_gam"]].copy()
+    shown.columns = ["模型","漏报","误报","命中","预警天数","加权损失","与 GAM-Logit 判定不同"]
+    st.dataframe(shown, hide_index=True,width="stretch")
+    st.caption("两种逻辑回归直接估计重污染概率。岭回归先预报浓度，再用校准年误差计算超标概率。")
+    stats = tables["intervals"].set_index(["method","subset"])
+    left, right = st.columns([1.22,1],gap="large")
     with left:
-        st.markdown("**第 10–90 分位（80%）预测区间：全局残差 vs 12 组分层校准**")
+        st.markdown("**80% 预测区间的实际覆盖率**")
         rows = []
-        for name, label in zip(
-            ["all", "heavy", "spring", "summer", "autumn", "winter"],
-            ["全部留出日", "实际重污染日 (>150)", "春季", "夏季", "秋季", "冬季"],
-        ):
-            a, b = stats_iv.loc[("pooled", name)], stats_iv.loc[("stratified", name)]
-            rows.append([label, int(a.n), f"{a.coverage:.2%}", f"{b.coverage:.2%}", f"{b.width - a.width:+.1f}"])
-        st.dataframe(
-            pd.DataFrame(rows, columns=["目标日分组", "样本数", "全局区间覆盖率", "12组分层覆盖率", "宽度变化 (μg/m³)"]),
-            hide_index=True,
-            width="stretch",
-        )
+        for name, label in zip(["all","heavy","spring","summer","autumn","winter"],
+                               ["全部","实测重污染","春季","夏季","秋季","冬季"]):
+            a, b = stats.loc["pooled",name], stats.loc["stratified",name]
+            rows.append([label,int(a.n),f"{a.coverage:.2%}",f"{b.coverage:.2%}",f"{b.width-a.width:+.1f}"])
+        st.dataframe(pd.DataFrame(rows,columns=["目标日","样本数","原区间","分组后","宽度变化 μg/m³"]),
+                     hide_index=True,width="stretch")
     with right:
-        st.markdown("**分层误差校准的效果与样本权衡**")
-        a, b = stats_iv.loc[("pooled", "all")], stats_iv.loc[("stratified", "all")]
-        st.write(
-            "严格基于第三年（2015.03–2016.02）样本外残差，按目标季节（4 季）× 岭回归预测水平三分位（3 档）划分为 12 组分别估计分位数，零未来信息泄漏。"
-        )
-        st.write(
-            f"分层校准将实际重污染日覆盖率显著提升（38.93% → 53.32%）、冬季覆盖率提升至 82.47%，"
-            f"全样本平均宽度由 {a.width:.2f} 缩窄至 {b.width:.2f} μg/m³，Winkler 区间评分由 {a.score:.2f} 优化至 {b.score:.2f}（越小越优）；"
-            "受单一年份分组样本量限制，春季覆盖率有所回落，故历史回放页并行给出两套口径供参考。"
-        )
-    with st.expander("查看当前阈值下岭回归分布与 GAM-Logit 预警判定不一致的站点日明细"):
+        st.markdown("**分组校准改变了什么？**")
+        a,b = stats.loc["pooled","all"],stats.loc["stratified","all"]
+        st.write("按目标季节和岭回归预测水平分成 12 组。分组界限与各组误差分位数只用第三年估计。"
+                 "重污染日和冬季覆盖率提高，春季下降。实测重污染只用于事后评估。")
+        st.write(f"平均宽度从 {a.width:.2f} 变为 {b.width:.2f} μg/m³。区间评分从 {a.score:.2f} 变为 {b.score:.2f}，"
+                 "分数越低越好。评分等于宽度加上区间外距离的 10 倍。")
+    with st.expander("在哪些站点日，岭回归与 GAM-Logit 的预警不同？"):
         mismatch = sample.loc[sample.p_heavy.ge(p) != sample.probability.ge(p)].copy()
         mismatch["station"] = mismatch.station.map(meta.set_index("station").station_cn)
-        tbl = mismatch[["station", "target_date", "logistic", "probability", "p_heavy", "PM25_next"]].copy()
-        for key in ["logistic", "probability", "p_heavy"]:
-            tbl[key] = tbl[key].map("{:.2%}".format)
-        tbl.columns = ["站点", "目标日", "Logistic 概率", "GAM-Logit 概率", "岭回归分布概率", "次日实测 (μg/m³)"]
-        st.dataframe(tbl, hide_index=True, width="stretch")
+        table = mismatch[["station","target_date","logistic","probability","p_heavy","PM25_next"]].copy()
+        for key in ["logistic","probability","p_heavy"]:
+            table[key] = table[key].map("{:.2%}".format)
+        table.columns = ["站点","目标日","Logistic","GAM-Logit","岭回归","实测 μg/m³"]
+        st.dataframe(table,hide_index=True,width="stretch")
 
 
 def main():
@@ -1060,7 +1048,7 @@ def main():
             ("末年同比变化", f"{last.pm25_obs_yoy:+.2f}", f"天气项 {last.weather_yoy:+.2f}，残差 {last.unexplained_yoy:+.2f}", "μg/m³", "#FFF7ED", "#C2410C"),
         ])
         render_section_heading("wind","历史天气条件与 PM2.5 变化",
-            "月度趋势按全年气候分布平均以剥离气象波动，年度分解采用同月气候基准以保留季节结构。")
+            "月度趋势按全年气候平均，仍可能残留季节性。年度分解使用同月天气基准。归一化浓度不能单独识别排放变化。")
 
         show_series = st.multiselect(
             "切换叠加曲线",
@@ -1110,10 +1098,7 @@ def main():
             reg_disp = tables["reg_comp"].copy()
             reg_disp.columns = ["模型", "层级", "R²(log)", "RMSE(log)", "MAE(log)", "R²(原空间)", "RMSE", "MAE", "AIC"]
             st.markdown('<div style="font-size:0.92rem;font-weight:700;color:#0F172A;margin-bottom:0.45rem;">同日回归模型对比（2016.03–2017.02）</div>', unsafe_allow_html=True)
-            st.dataframe(reg_disp[["模型", "层级", "R²(原空间)", "RMSE", "MAE", "AIC"]], width="stretch", height=245)
-            cv_disp = tables["rolling_cv"][["fold", "OLS_R2_log", "GAM_R2_log", "HGBR_R2_log"]].copy()
-            cv_disp.columns = ["训练期扩窗验证折", "OLS 对数 R²", "GAM 对数 R²", "HistGB 对数 R²"]
-            st.caption(f"前三年两折滚动验证：GAM 对数 R² 分别为 {cv_disp.iloc[0,2]:.4f} 与 {cv_disp.iloc[1,2]:.4f}，均稳定优于 OLS 基准。")
+            st.dataframe(reg_disp[["模型", "层级", "R²(原空间)", "RMSE", "MAE", "AIC"]], width="stretch", height=325)
 
         render_section_heading(
             "activity",
@@ -1243,7 +1228,7 @@ def main():
                 fig_br.add_trace(go.Scatter(x=sub_b["beta_ge2"], y=sub_b["cn"], mode="markers", name="阈值≥2 (轻中度+)", marker=dict(color="#D97706", size=9, symbol="square")))
                 fig_br.add_trace(go.Scatter(x=sub_b["beta_ge3"], y=sub_b["cn"], mode="markers", name="阈值≥3 (重度+)", marker=dict(color="#DC2626", size=10, symbol="triangle-up")))
                 fig_br.add_vline(x=0, line_dash="dash", line_color="#94A3B8")
-                fig_br.update_layout(legend=dict(orientation="h", y=-0.25))
+                fig_br.update_layout(legend=dict(orientation="h", y=-.25))
                 style_plotly(fig_br, height=370, title="联合 Wald 检验 · 各阈值累积 Logit 斜率漂移")
                 fig_br.update_xaxes(title_text="标准化回归斜率 β")
                 st.plotly_chart(fig_br, width="stretch")
@@ -1251,7 +1236,7 @@ def main():
             with b_col2:
                 st.markdown('<div style="font-size:0.92rem;font-weight:700;color:#0F172A;margin-bottom:0.45rem;">4 级序次预警模型综合对照</div>', unsafe_allow_html=True)
                 st.dataframe(tables["ord_comp"], width="stretch", height=307)
-                st.caption("表末两行将判别分析同样限制在 16 项核心输入：放宽平行线约束后多项 Logistic 显著优于有序 Logit 且宏 AUC 最高，同特征 LDA 则取得最优准确率、宏 F1 与 RPS。")
+                st.caption("表末两行将判别分析限制在同一组 16 项输入。此时 LDA 的准确率和宏 F1 较高，RPS 较低，多项 Logistic 的宏 AUC 略高。")
         with t3:
             render_comparison(tables, int(r_slider), meta)
 
@@ -1357,19 +1342,19 @@ def main():
 
             if custom:
                 st.caption("已进入假设情景。修改后的条件没有对应的真实次日结果，不评分。")
-                st.caption("情景模拟同步更新岭回归次日预测分布与同日 GAM 气象条件估计。")
             else:
                 observed = original.PM25_next
                 verdict = ("命中" if observed>150 else "误报") if p_heavy>=p_star else ("漏报" if observed>150 else "正确排除")
                 render_science_note(f"次日实测 {observed:.2f} μg/m³，绝对误差 {abs(observed-fc_pm25):.2f} μg/m³。"
                                     f"按 r={policy_r} 回放为{verdict}。",warn=verdict in ("误报","漏报"))
                 paired = tables["paired"]
-                other = paired.loc[(paired.station == station) & (paired.date == day.strftime("%Y-%m-%d"))].iloc[0]
-                decision = "触发预警" if other.probability >= p_star else "不触发预警"
-                st.caption(
-                    f"上方分布由岭回归经验残差生成（12 组分层校准区间为 {other.group_lower:.0f}–{other.group_upper:.0f} μg/m³）。"
-                    f"同一站点日按当前 r={policy_r}（阈值 {p_star:.1%}）对照：预警页 GAM-Logit 概率为 {other.probability:.1%}（{decision}），二元 Logistic 为 {other.logistic:.1%}。"
-                )
+                other = paired.loc[(paired.station==station) & (paired.date==day.strftime("%Y-%m-%d"))].iloc[0]
+                decision = "报警" if other.probability>=p_star else "不报警"
+                st.caption(f"上方为岭回归原区间，按季节和预报水平分组后为 {other.group_lower:.1f}–{other.group_upper:.1f} μg/m³。"
+                           f"同一站点日，r={policy_r} 时阈值为 {p_star:.2%}。GAM-Logit 超标概率为 "
+                           f"{other.probability:.1%}（{decision}），普通 Logistic 为 {other.logistic:.1%}。")
+            if custom:
+                st.caption("模拟只更新岭回归分布和同日估计。")
             grade_names = ["优 (≤35)", "良 (35–75)", "轻中度 (75–150)", "重度+ (>150)"]
             grade_cols = [x["color"] for x in PM_LEVELS]
             fig_p4 = go.Figure(go.Bar(

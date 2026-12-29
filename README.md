@@ -1,19 +1,23 @@
-# 北京多站点空气质量时空建模、气象归一化与次日预警
+# 北京多站空气质量建模与气象归一化
 
-围绕北京市 12 个国控空气质量监测站 2013 年 3 月至 2017 年 2 月的连续观测数据，系统研究细颗粒物（PM₂.₅）的**同日气象归因、历史气象归一化趋势分解与次日分级预警决策**，并构建了基于 Streamlit 的交互式原型分析系统。
+以北京 12 个监测站 2013 年 3 月至 2017 年 2 月的小时观测为基础，研究 PM₂.₅ 的同日估计、历史气象归一化和次日预报。原型用历史回放回答两个问题。哪些气象条件下站点浓度更高？如果希望少漏报重污染，值班人员需要多复核多少条预警？
 
-**第 15 组**　[项目开源仓库 (GitHub)](https://github.com/pyz2190/beijing-air-quality-modeling) · [演示视频（3 分 02 秒）](https://github.com/pyz2190/beijing-air-quality-modeling/blob/main/video/demo.mp4) · [四人答辩讲稿](ppt/四人答辩讲稿.md)
+**第 15 组**　[项目代码与结果](https://github.com/pyz2190/beijing-air-quality-modeling) · [字幕视频（3 分 07 秒）](https://github.com/pyz2190/beijing-air-quality-modeling/blob/main/video/demo.mp4) · [项目进度](项目记录.md) · [四人答辩讲稿](ppt/四人答辩讲稿.md)
 
-| 成员 | 学号 | 负责模块 | 核心代码与交付入口 |
+| 成员 | 学号 | 责任领域 | 复核入口 |
 |---|---|---|---|
-| 彭奕尊 | 2453417 | 项目统筹与数据工程 | [日表聚合与插补](code/01_data_prep.py) · [统计诊断](code/02_eda_diagnostics.py) · [时间切分协议](code/protocol.py) |
-| 徐佳咏 | 2450313 | 同日回归与气象归因 | [多层回归建模](code/03_regression_models.py) · [气象归一化与分解](code/normalisation.py) |
-| 刘梓涵 | 2454156 | 次日预测与分类检验 | [滚动选模与校准](code/forecast.py) · [分类预警与联合检验](code/04_classification_models.py) · [配对与分组校准](code/validation.py) |
-| 唐独彪 | 2456179 | 交互原型与成果集成 | [交互原型系统](code/app.py) · [统计图表](code/05_generate_figures.py) · [演示录制](code/08_record_demo.py) · [回归测试](code/tests/test_pipeline.py) |
+| 彭奕尊 | 2453417 | 项目统筹与数据质量 | [日表聚合](code/01_data_prep.py) · [统计诊断](code/02_eda_diagnostics.py) · [时间切分](code/protocol.py) |
+| 徐佳咏 | 2450313 | 同日建模与气象分析 | [回归比较](code/03_regression_models.py) · [归一化](code/normalisation.py) |
+| 刘梓涵 | 2454156 | 次日预测与分类检验 | [预报与校准](code/forecast.py) · [分类及联合检验](code/04_classification_models.py) · [分组校准](code/validation.py) |
+| 唐独彪 | 2456179 | 原型与成果展示 | [交互页面](code/app.py) · [图表](outputs/figures/) · [演示录制](code/08_record_demo.py) · [离线回放](code/offline.py) · [测试](code/tests/test_pipeline.py) |
 
-## 核心统计口径与主要结论
+## 离线演示
 
-按研究期现行《环境空气质量标准》（GB 3095—2012）执行日均值有效性判定：观测年度自每年 3 月 1 日起算，末年（2016-03-01 至 2017-02-28）按**预测目标日**整体留出作跨年独立评估；作为响应变量与评分标签的站点日须至少具备 20 小时有效 PM₂.₅ 实测，少于 6 小时的因果空间插补值仅用于构造历史输入特征。单一污染物 PM₂.₅ 日均浓度按 35、75、150 µg/m³ 划分为四档等级。
+解压后直接用浏览器打开 [ppt/预警回放.html](ppt/预警回放.html)，无需安装依赖。文件内含全部留出年站点日的模型输出。将漏报代价调至 6，再恢复到 5，点击“下一条分歧”，可以查看同一天不同模型的预警决定。页面下方列出原区间与分组区间的覆盖率。需要修改当日观测值时，请启动下方的 Streamlit 原型。
+
+## 如何读结果
+
+观测年从 3 月 1 日起算。末年按**目标日**留出 2016-03-01 至 2017-02-28。标签至少有 20 小时有效 PM₂.₅，缺测数据的插补值只作输入。四档使用 35、75、150 µg/m³ 三个右闭断点，仅描述单一污染物。全网均值按有效站点日等权计算。
 
 <!-- metrics:start -->
 共 17,532 个站点日，其中 17,047 个满足日均要求。次日分类训练 12,772 条，留出年评分 4,251 条。
@@ -21,13 +25,19 @@
 | 任务 | 结果 | 解读 |
 |---|---|---|
 | 同日 GAM | 原尺度 R² 0.6720，MAE 26.97 µg/m³ | 使用同日气象 |
-| 次日 Ridge α=1000 | MAE 37.05 µg/m³ | 全局 10–90 分位区间总体覆盖 78.43%（重污染日 38.93%）；12 组分层校准后重污染日升至 53.32%、冬季升至 82.47% |
+| 次日 Ridge α=1000 | MAE 37.05 µg/m³ | 第 10–90 分位区间实测覆盖 78.43%，实际重污染日仅 38.93% |
 | 次日超过 150 µg/m³ | GAM-Logit ROC-AUC 0.9214，AP 0.6011 | 对普通 Logistic 的 AUC 差为 +0.00076，按 7 日配对重抽的 95% 区间 [-0.0066, +0.0097] |
 | 代价比 r=5 | 召回率 47.05% → 83.39%，精确率 67.64% → 47.73% | 漏报 90，误报 495，相对阈值 0.5 的加权代价降幅 39.31% |
-| 浓度四档 | 联合 Wald 226.43，自由度 32 | 多重校正后 4/16 项有斜率差异；相同 16 项输入下多项 Logit 与同特征 LDA 均显著优于有序 Logit |
+| 浓度四档 | 联合 Wald 226.43，自由度 32 | 多重校正后 4/16 项有斜率差异 |
 | 全年气候基准 | GAM 年斜率 -5.40 µg/m³ | 固定设计、30 日分块重拟合的 95% 经验区间 [-8.61, -3.01] |
 
-普通 Logistic 的 AP 为 0.6305，Brier 分数为 0.0675，GAM-Logit 对应为 0.6011 和 0.0685。两类逻辑回归排序区分度相近（7 日配对重抽 95% 区间跨零），经典 Logistic 基准在精确率与概率校准上同样稳健。
+以 0.50 为起点，将阈值调至 1/6，至少一站触发预警的天数从 57 天增至 112 天。共 363 天有可评估的观测，其中 85 天至少六站同时报警。[按代价比查看复核量](outputs/metrics/cost_sensitive_thresholds.csv)。
+
+同样在 r=5 时，[普通 Logistic、GAM-Logit、岭回归的加权损失](outputs/metrics/decision_comparison.csv)分别为 939、945、1382。按目标日和站点逐条核对，岭回归与 GAM-Logit 有 525 次判断不同。
+
+[分组区间试验](outputs/metrics/interval_comparison.csv)按目标季节和预报水平校准。重污染日覆盖率从 38.93% 提至 53.32%，春季却从 77.37% 降至 65.18%。这一比较用的是同一个留出年。历史回放以原区间为主，并列出分组结果供对照。
+
+普通 Logistic 的 AP 为 0.6305，Brier 分数为 0.0675，GAM-Logit 对应为 0.6011 和 0.0685。前者在这两项上表现更好。ROC-AUC 差值区间包含 0，无法据此判定扩展模型整体更优。
 
 时间样条取 8、10、12 个基函数时，年斜率依次为 -4.38、-5.40、-4.69 µg/m³。不同设定下的[剩余季节波动与年度分解](outputs/metrics/gam_basis_sensitivity.csv)有明显差异。
 
@@ -36,15 +46,15 @@
 末年**同比**观测变化为 +5.244 µg/m³，分为同月标准天气下预测变化 +0.944、模型天气项 +2.987 和未解释残差 +1.313 µg/m³。
 <!-- metrics:end -->
 
-- **同日条件回归与混合效应**：以课程线性模型（OLS、Ridge、LASSO）为基准，扩展构建包含二维风矢量张量积的广义加性模型（GAM）及校正站内时间自相关的线性混合效应模型（LMM + Prais–Winsten AR(1)），前三年内通过两折滚动扩窗验证评估稳定性，并采用 Duan (1983) Smearing 方法完成对数空间反变换纠偏。
-- **回顾性气象归一化分解**：基于四年完整有效观测对经验气象分布积分，分别构建“全年气候基准”（度量长期趋势斜率，配以 14/30/60 日分块野生自助法区间与基函数敏感性分析）与“同月气候基准”（将年度同比变化精确分解为标准天气变化项、气象波动项与未解释残差项）。
-- **次日浓度预报与分组区间校准**：以首年为初始训练集，第二年按四个季度滚动扩窗验证选模，前两年重拟合后利用第三年样本外残差经验分布统一生成次日浓度均值、第 10–90 分位预测区间及四档浓度概率，并在独立留出集上对比全局同方差区间与“季节 × 预测水平”12 组分层校准区间。
-- **次日重污染预警与代价敏感决策**：对比二元 Logistic、LDA、QDA 基准与 LASSO-Logistic、GAM-Logit 及树模型对照；针对漏报代价为误报 $r$ 倍的非对称场景，依据贝叶斯决策阈值 $p^* = 1/(1+r)$、决策曲线分析（DCA）及跨模型同样本配对损失表量化漏报削减效果与值班日复核工作量。
-- **四档序次分类与平行线检验**：在完全相同的 16 项标准化特征下受控对比有序逻辑回归、无惩罚多项逻辑回归与同特征判别分析（LDA/QDA），构造保留跨阈值协方差与 7 日 Bartlett HAC 稳健协方差的联合 Wald 统计量检验比例优势（平行线）假设。
+- 同日 GAM 使用当日实测气象，前 3 年内做两折扩窗验证。正则化模型在每折内拟合特征变换。混合模型的条件 ICC 描述站点截距方差占比，其他方差来源未被识别。部分方差分量估计接近边界。
+- 历史分析单独使用四年数据。GAM 对全期经验气象分布积分，分别以全年和同月天气为基准。趋势只对应全年基准，年度分解使用同月基准。标准天气下的变化仍会受到遗漏变量、平滑设定、季节与缺测结构影响，不能据此识别排放政策的净效应。参见[气象校正方法评估](https://doi.org/10.5194/acp-22-10551-2022)。
+- 次日浓度模型以第一年为初始训练集，在第二年[逐季扩窗验证](outputs/metrics/forecast_rolling_cv.csv)，按验证样本加权 MAE 选择模型。用前两年重拟合，再用第三年的样本外误差校准。历史回放的均值、区间和四档概率共用一个经验分布。自定义情景保留所选站点的历史滞后量及其他污染物，页面只展示模拟值。
+- 代价滑块使用 GAM-Logit 原始概率。“预警对照与区间校准”在同一阈值下另外比较普通 Logistic 和岭回归。假设每个站点日的漏报损失为 r、误报损失为 1，理论阈值为 1/(1+r)。总损失为 r × 漏报数 + 误报数。代价降幅取决于假设，不能换算为真实社会成本。CSV 中 PR_AUC 字段按平均精确率 AP 计算。
+- 有序和普通多项 Logistic 使用相同的 16 项变量，均不加惩罚。[四档模型比较](outputs/metrics/ordinal_classification_comparison.csv)末两行是同样 16 项变量的 LDA 和 QDA，方便区分特征与模型的影响。平行线诊断对三个累积二元 Logit 的两组相邻斜率差做联合 Wald 检验，保留跨阈值协方差。得分按日汇总并使用 7 日 Bartlett HAC，逐变量结果作 Bonferroni 校正。
 
-## 快速启动交互原型
+## 快速运行
 
-建议使用 Python 3.12 独立虚拟环境。以下为 Windows PowerShell 命令（macOS / Linux 将 `.venv/Scripts/python.exe` 替换为 `.venv/bin/python`）：
+在项目根目录使用 Python 3.12 的独立环境。以下为 Windows PowerShell 示例，其他平台将 `.venv/Scripts/python.exe` 换为 `.venv/bin/python`。已验证的直接依赖固定在 [requirements.txt](requirements.txt)。
 
 ```powershell
 python -m venv .venv
@@ -52,28 +62,35 @@ python -m venv .venv
 .venv/Scripts/python.exe -m streamlit run code/app.py
 ```
 
-仓库已附预训练模型与指标汇总表，启动后即可离线浏览全部五个分析视图（切换“在线街道底图”时需联网加载瓦片）。
+如使用已附的可信模型，无需重新训练即可打开页面。地图底图可能需要联网。仅加载可信来源的 joblib 文件，或从原始数据自行重建。
 
-## 全流程复算、测试与文档打包
+## 复算与导出
 
 ```powershell
-# 从 12 站原始小时观测完整复算日面板、模型、统计图表、README 指标区并运行自动化测试
+# 从小时观测重建数据、模型、图、README 结果区和测试
 .venv/Scripts/python.exe code/run_all.py
 
-# 同时重新生成 Word/PDF 研究报告、16 页答辩 PPT、四人讲稿与期末提交 ZIP 包（PDF 导出需安装 LibreOffice）
+# 另导出 Word、PDF、17 页答辩稿和根目录期末 ZIP
 .venv/Scripts/python.exe code/run_all.py --release
 
-# 单独运行端到端数据边界、统计一致性与 Streamlit 交互控件单元测试
+# 只检查已有结果和页面
 .venv/Scripts/python.exe -m unittest discover -s code/tests -v
 ```
 
-预处理脚本默认直接读取 `data/hourly.tar.xz` 中的 12 站原始小时表，支持完全离线复算；仅当本地归档与缓存均不存在时才从 [UCI 官方数据源](https://archive.ics.uci.edu/static/public/501/beijing+multi+site+air+quality+data.zip) 下载。
+完整重建会覆盖相应生成物。默认直接读取随包的 `data/hourly.tar.xz`，无需联网下载数据。仅当小时表归档和缓存均缺失时才下载 [UCI 原包](https://archive.ics.uci.edu/static/public/501/beijing+multi+site+air+quality+data.zip)，也可预置于 `raw_cache/uci_beijing.zip`。绘图需中文字体，例如微软雅黑或 Noto Sans CJK SC。PDF 导出需要 LibreOffice，可将环境变量 `SOFFICE` 指向程序路径。导出失败将停止发布。不同平台的字体、分页和浮点数末位可能有差异。
 
-## 原型演示与视频录制
+## 演示与复核
 
-现场演示建议路径：先在**“数据清洗与模型诊断”**查看日均值有效时长筛选、VIF 共线性与次日滚动选模；随后在**“次日预警与代价决策”**将漏报代价比从 5 调至 6 观察复核天数变化，并切换至**“预警对照与区间校准”**标签页核对三类模型配对损失与 12 组分层校准覆盖率；最后进入**“历史回放与情景模拟”**切换冬季静稳与西北强风预设，对照双模型预警概率并演示自定义气象推演。
+| 视频位置 | 原型页面 | 可复核的内容 |
+|---|---|---|
+| 00:08 | 空间总览与 GIS 监测网 | 切换原始均值和随机截距，比较气象调整前后的站点差异 |
+| 00:26 | 数据清洗与模型诊断 | 切换三档有效小时，检查插补值和评分资格。在“次日选模”中比较四季验证误差 |
+| 01:02 | 气象归一化与年度变化 | 比较全年趋势、同月气象基准下的年度变化和剩余误差 |
+| 01:20 | 次日预警与代价决策 | 把漏报代价从 5 调至 6，观察误报、漏报和需要复核的天数 |
+| 01:46 | 预警对照与区间校准 | 比较 3 个模型的误报与漏报，查看两种区间的实际覆盖率 |
+| 02:06 | 历史回放与情景模拟 | 先看冬季静稳误报，再切换至西北强风，展开数据来源。四种预设均取符合输入条件的首条有效记录，见[逐例回放](outputs/metrics/scenario_replay.csv) |
 
-离线演示视频位于 `video/demo.mp4`（内嵌中文字幕，同目录附 [demo.srt](video/demo.srt)）。如需重新录制视频，请先在本机 8501 端口启动 Streamlit 服务，再于录制环境中执行：
+离线播放 `video/demo.mp4` 即可，画面含中文字幕，另附 [SRT](video/demo.srt)。发布命令会检查并打包已有视频。若需更新录屏，请先在端口 8501 启动原型，再在单独的录制环境中运行以下命令。
 
 ```powershell
 python -m venv .videoenv
@@ -81,15 +98,21 @@ python -m venv .videoenv
 .videoenv/Scripts/python.exe code/08_record_demo.py
 ```
 
-## 目录结构导览
+默认使用 Windows 的 Chrome 与微软雅黑。可通过 `DEMO_CHROME`、`DEMO_FONT`、`DEMO_PORT` 指定浏览器文件、中文字体文件和本机端口。更新后请检查界面与字幕。
 
-| 路径 | 说明 |
+## 结果入口
+
+| 路径 | 内容 |
 |---|---|
-| [data/](data/README_DATA.md) | 12 站小时观测归档、原始日表、无泄漏建模日面板、站点地理元数据与字段字典 |
-| [code/](code/) | `01`–`08` 主流程脚本、Streamlit 原型 `app.py`、时间切分协议、气象归一化与次日预测模块 |
-| [code/tests/](code/tests/) | 数据无泄漏边界、模型分解恒等式、代价阈值与 Streamlit 全页面交互回归测试 |
-| [outputs/metrics/](outputs/metrics/) | 实验汇总 JSON、各模型对比 CSV、逐条留出预测明细与敏感性诊断表 |
-| [outputs/figures/](outputs/figures/) | 报告与答辩 PPT 共用的 10 张 300 DPI 统计可视化图表 |
-| [report/](report/) · [ppt/](ppt/) · [video/](video/) | 项目研究报告（Word/PDF）、16 页答辩 PPT、四人分段讲稿与系统演示视频 |
+| [数据说明](data/README_DATA.md) | 小时观测、原始日表、建模面板、站点元数据、标签和时间对齐 |
+| [代码](code/) | 01 至 08、交互页面、时间协议、气象归一化和次日分布 |
+| [模型与统计汇总](outputs/metrics/) | 严格 JSON、模型比较、区间和斜率敏感性 |
+| [逐条浓度预测](outputs/metrics/forecast_holdout.csv) | 日期、目标日、观测、预测均值、区间和覆盖指示 |
+| [逐条二分类概率](outputs/metrics/warning_holdout.csv) | 按阈值重算四格表和代价 |
+| [配对预测](outputs/metrics/paired_holdout.csv) · [分组参数](outputs/metrics/calibration_groups.csv) | 三模型逐条概率、实际结果和两套区间。group 为从冬季开始的季节编号乘以 3 再加预测水平编号，两项编号从 0 起 |
+| [区间和预警比较](code/validation.py) · [离线演示生成](code/offline.py) | 仅用第三年划预测值档位，再用末年检验。离线页面没有外部依赖 |
+| [年度分解](outputs/metrics/annual_weather_emission_decomposition.csv) | yoy 为同比，vs_Y1 为相对首年 |
+| [图表](outputs/figures/) · [报告](report/) · [答辩稿](ppt/) | 从上述结果生成 |
+| [回归测试](code/tests/) | 标签、验证边界、模型分布、成本和 Streamlit 控件 |
 
-代码采用 [MIT License](LICENSE) 开源；原始监测数据引自 Chen, S. (2017), *Beijing Multi-Site Air Quality* ([DOI: 10.24432/C5RK5G](https://doi.org/10.24432/C5RK5G), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/))。
+代码见 [MIT LICENSE](LICENSE)。数据来自 Chen, S. (2017), [Beijing Multi-Site Air Quality](https://doi.org/10.24432/C5RK5G)，按 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) 使用，项目进行了日聚合、输入插补、派生变量与标签构造。

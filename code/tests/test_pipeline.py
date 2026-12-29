@@ -188,6 +188,85 @@ class Pipeline(unittest.TestCase):
         self.assertEqual(cm.sum(),self.s4["test_n"])
         row = next(m for m in self.s4["ordinal_models"] if m["model"].startswith("多项 Logistic"))
         self.assertAlmostEqual(np.trace(cm)/cm.sum(),row["Accuracy"],places=4)
+        ordinal = csv("ordinal_classification_comparison").set_index("model")
+        lda = ordinal.loc["LDA 同特征 (16 项)"]
+        self.assertIn("QDA 同特征 (16 项)", ordinal.index)
+        self.assertLess(lda.RPS, row["RPS"])
+        self.assertGreater(lda.Macro_F1, row["Macro_F1"])
+        self.assertLess(lda.Macro_AUC, row["Macro_AUC"])
+
+    def test_calibration_split_and_width(self):
+        from validation import grouped_intervals
+        engine = joblib.load(ROOT/"outputs/models/regression_artifacts.joblib")
+        columns = engine["forecast_features"]
+        train, test = next_day(self.df, columns)
+        cal = train[train.target_date >= "2015-03-01"]
+        self.assertLess(cal.target_date.max(),test.target_date.min())
+        x = test[["station","target_date"]+columns]
+        params, assigned, endpoints = grouped_intervals(engine,cal,x)
+        d = csv("paired_holdout")
+        np.testing.assert_array_equal(assigned,d.group)
+        np.testing.assert_allclose(endpoints,d[["group_lower","group_upper"]])
+        self.assertEqual(params.n.sum(),len(cal))
+        self.assertEqual(len(params),12)
+        self.assertTrue(params.n.ge(20).all())
+        np.testing.assert_allclose(params, csv("calibration_groups"))
+        iv = csv("interval_comparison").set_index(["method", "subset"])
+        for subset in ("heavy", "winter"):
+            self.assertGreater(iv.loc[("stratified", subset), "coverage"], iv.loc[("pooled", subset), "coverage"])
+        self.assertLess(iv.loc[("stratified", "spring"), "coverage"], iv.loc[("pooled", "spring"), "coverage"])
+        self.assertLess(iv.loc[("stratified", "all"), "score"], iv.loc[("pooled", "all"), "score"])
+        eta = engine["forecast_model"].predict(cal)
+        np.testing.assert_allclose(params.loc[0,["cut_low","cut_high"]],np.quantile(eta,[1/3,2/3]))
+        # 换序或单条推理不应改变分组界限和结果。
+        rows = np.arange(len(test)-1,0,-61)
+        _,_,batch = grouped_intervals(engine,cal,x.iloc[rows])
+        np.testing.assert_allclose(batch,endpoints[rows])
+        season = pd.to_datetime(d.target_date).dt.month % 12 // 3
+        parts = {"all":d,"heavy":d[d.heavy_poll_next.eq(1)]}
+        parts.update({name:d[season==k] for k,name in enumerate(("winter","spring","summer","autumn"))})
+        for r in csv("interval_comparison").itertuples():
+            block = parts[r.subset]
+            y = block.PM25_next
+            lo, hi = ((block.group_lower,block.group_upper) if r.method=="stratified" else (block.lower,block.upper))
+            self.assertTrue((hi>=lo).all())
+            self.assertEqual(len(y), r.n)
+            self.assertAlmostEqual(y.between(lo,hi).mean(), r.coverage)
+            self.assertEqual(((y<lo).sum(),(y>hi).sum()),(r.below,r.above))
+            self.assertAlmostEqual((hi-lo).mean(), r.width)
+            self.assertAlmostEqual(((hi-lo)+10*abs(y-y.clip(lo,hi))).mean(),r.score)
+
+    def test_paired_costs(self):
+        d = csv("paired_holdout")
+        compare = csv("decision_comparison")
+        self.assertEqual(len(compare),30)
+        keys = ["station","date","target_date"]
+        self.assertFalse(d.duplicated(keys).any())
+        for name in ("warning_holdout","forecast_holdout"):
+            src = csv(name)
+            for field in src:
+                if pd.api.types.is_numeric_dtype(d[field]):
+                    np.testing.assert_allclose(d[field],src[field],rtol=1e-10)
+                else:
+                    self.assertTrue(d[field].equals(src[field]),field)
+        y = d.heavy_poll_next.eq(1)
+        for r in compare.itertuples():
+            p = {"Logistic":d.logistic,"GAM-Logit":d.probability,"Ridge":d.p_heavy}[r.model]
+            fire = p.ge(1/(1+r.ratio))
+            self.assertEqual((r.FN,r.FP,r.TP,r.TN), ((y&~fire).sum(),(~y&fire).sum(),(y&fire).sum(),(~y&~fire).sum()))
+            self.assertEqual(r.disagree_gam,(fire!=d.probability.ge(1/(1+r.ratio))).sum())
+            self.assertEqual(r.alert_days,d.target_date[fire].nunique())
+            self.assertEqual(r.loss,r.FN*r.ratio+r.FP)
+
+    def test_offline_replay(self):
+        from offline import payload,OUTPUT
+        data = json.loads(OUTPUT.read_text(encoding="utf8").split('id="payload">',1)[1].split("</script>",1)[0])
+        self.assertEqual(data,payload())
+        self.assertEqual(len(data["rows"]),self.s4["test_n"])
+        self.assertEqual(len(data["presets"]),4)
+        for (name,i), case in zip(data["presets"],csv("scenario_replay").itertuples(), strict=True):
+            self.assertEqual((name,data["rows"][i][2]),(case.scenario,case.target_date))
+            self.assertAlmostEqual(data["rows"][i][9],case.prediction,places=5)
 
     def test_same_sample_baselines(self):
         comparison = csv("forecast_comparison")
@@ -236,32 +315,6 @@ class Pipeline(unittest.TestCase):
         stored = csv("forecast_holdout").iloc[::29]
         np.testing.assert_allclose(np.c_[mean,low,high,p[:,3]],stored[["prediction","lower","upper","p_heavy"]],atol=1e-6)
 
-    def test_paired_decisions_and_stratified_intervals(self):
-        paired = csv("paired_holdout")
-        warn = csv("warning_holdout")
-        fc = csv("forecast_holdout")
-        self.assertEqual(len(paired), self.s4["test_n"])
-        self.assertIn("logistic", warn.columns)
-        for key in ("station", "date", "target_date"):
-            self.assertTrue(paired[key].equals(warn[key]))
-            self.assertTrue(paired[key].equals(fc[key]))
-        groups = csv("calibration_groups")
-        self.assertEqual(len(groups), 12)
-        self.assertTrue((groups.n >= 20).all())
-        self.assertEqual(int(groups.n.sum()), self.s3["forecast_interval"]["n_calibration"])
-        iv = csv("interval_comparison").set_index(["method", "subset"])
-        self.assertGreater(iv.loc[("stratified", "heavy"), "coverage"], iv.loc[("pooled", "heavy"), "coverage"])
-        self.assertGreater(iv.loc[("stratified", "winter"), "coverage"], iv.loc[("pooled", "winter"), "coverage"])
-        self.assertLess(iv.loc[("stratified", "all"), "score"], iv.loc[("pooled", "all"), "score"])
-        dec = csv("decision_comparison")
-        self.assertEqual(len(dec), 30)
-        r5_gam = dec[(dec.ratio == 5) & (dec.model == "GAM-Logit")].iloc[0]
-        r5_cost = csv("cost_sensitive_thresholds").set_index("cost_ratio_FN_to_FP").loc[5]
-        self.assertEqual((int(r5_gam.TP), int(r5_gam.FP), int(r5_gam.FN)), (int(r5_cost.TP), int(r5_cost.FP), int(r5_cost.FN)))
-        ord_models = csv("ordinal_classification_comparison")
-        self.assertIn("LDA 同特征 (16 项)", ord_models.model.tolist())
-        self.assertIn("QDA 同特征 (16 项)", ord_models.model.tolist())
-
 
 class StreamlitViews(unittest.TestCase):
     def test_all_controls(self):
@@ -292,6 +345,10 @@ class StreamlitViews(unittest.TestCase):
                 for c in csv("cost_sensitive_thresholds").itertuples():
                     app.slider[0].set_value(float(c.cost_ratio_FN_to_FP)).run()
                     body = check()
+                    self.assertIn(f"当前阈值为 {1/(1+c.cost_ratio_FN_to_FP):.2%}",body)
+                    summaries = [t.value for t in app.dataframe if "与 GAM-Logit 判定不同" in t.value.columns]
+                    self.assertEqual(len(summaries),1)
+                    self.assertEqual(summaries[0].iloc[1]["漏报"], c.FN)
                     for value in (f"{c.bayes_optimal_threshold:.3f}",f"{c.opt_precision:.1%}",
                                   f"{c.opt_recall:.1%}",f"{c.cost_reduction_pct:.1f}%",f"漏报 {c.FN}",f"{c.alert_days} 天",f"{c.TP+c.FP} 条站点预警"):
                         self.assertIn(value,body)
