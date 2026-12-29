@@ -8,6 +8,8 @@
 
 import json
 from protocol import CUT, MIN_HOURS
+from io import BytesIO
+import tarfile
 import zipfile
 import urllib.request
 from pathlib import Path
@@ -90,10 +92,26 @@ def classify_pm_grade(pm25: pd.Series) -> pd.Series:
     return pd.cut(pm25, bins=bins, labels=[0, 1, 2, 3]).astype("float")
 
 
+def hourly_frames():
+    """优先按站读取随附的小时表，支持没有缓存和网络的空目录。"""
+    archive = DATA_DIR / "hourly.tar.xz"
+    expected = {f"PRSA_Data_{s['station']}_20130301-20170228.csv" for s in STATIONS_META}
+    if archive.exists():
+        with tarfile.open(archive, "r|xz") as tar:
+            for member in tar:
+                if not member.isfile() or member.name not in expected:
+                    raise ValueError(f"Unexpected station record: {member.name}")
+                expected.remove(member.name)
+                yield pd.read_csv(BytesIO(tar.extractfile(member).read()))
+        if expected:
+            raise ValueError(f"Missing station records: {sorted(expected)}")
+    else:
+        ensure_raw_data()
+        for name in sorted(expected):
+            yield pd.read_csv(PRSA_DIR / name)
+
+
 def build_daily_panel():
-    ensure_raw_data()
-    csv_files = sorted(PRSA_DIR.glob("PRSA_Data_*.csv"))
-    assert len(csv_files) == 12, f"Expected 12 station CSVs, found {len(csv_files)}"
 
     meta_df = pd.DataFrame(STATIONS_META)
     meta_df.to_csv(DATA_DIR / "stations_metadata.csv", index=False, encoding="utf-8-sig")
@@ -105,8 +123,7 @@ def build_daily_panel():
     pollutant_cols = ["PM2.5", "PM10", "SO2", "NO2", "CO", "O3"]
     met_cols = ["TEMP", "PRES", "DEWP", "RAIN", "wd", "WSPM"]
 
-    for f in csv_files:
-        df = pd.read_csv(f)
+    for df in hourly_frames():
         station = df["station"].iloc[0]
         total_hourly_rows += len(df)
 
@@ -172,7 +189,7 @@ def build_daily_panel():
         "calm_ratio", "wd_dominant",
     ]
     raw_out = raw_daily[raw_export_cols].rename(columns={"date_str": "date"})
-    raw_out.to_csv(DATA_DIR / "beijing_daily_panel_raw.csv", index=False, float_format="%.2f")
+    raw_out.to_csv(DATA_DIR / "beijing_daily_panel_raw.csv.xz", index=False, float_format="%.2f")
 
     # 统计日尺度原始缺失率
     daily_cols_check = ["PM25", "PM10", "SO2", "NO2", "CO", "O3", "TEMP", "PRES", "DEWP", "RH", "WSPM", "wind_u", "wind_v"]
@@ -327,7 +344,7 @@ def build_daily_panel():
     round3_cols = ["time_year", "sin_doy", "cos_doy", "sin_2doy", "cos_2doy", "log_PM25", "log_rain", "calm_ratio", "log_PM25_lag1", "log_PM25_next"]
     for c in clean_export.select_dtypes(include=[np.floating]).columns:
         clean_export[c] = clean_export[c].round(3 if c in round3_cols else 2)
-    clean_export.to_csv(DATA_DIR / "beijing_daily_modeling.csv", index=False)
+    clean_export.to_csv(DATA_DIR / "beijing_daily_modeling.csv.xz", index=False)
 
     # 保存完整预处理摘要 JSON
     grade_counts = clean["grade"].value_counts().sort_index().to_dict()
@@ -351,7 +368,7 @@ def build_daily_panel():
         "hourly_missing_by_station": hourly_missing_records,
         "data_files_size_mb": {
             p.name: round(p.stat().st_size / (1024 * 1024), 3)
-            for p in DATA_DIR.glob("*.csv")
+            for p in sorted(DATA_DIR.iterdir()) if p.is_file()
         },
     }
     prep_summary["total_data_size_mb"] = round(sum(prep_summary["data_files_size_mb"].values()), 3)

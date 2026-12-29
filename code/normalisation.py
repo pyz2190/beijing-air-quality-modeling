@@ -58,13 +58,44 @@ def normalized_gam(data, df=10):
     details = {"time_df":df, "slope":round(float(theilslopes(monthly(annual),time).slope),3),
                "months":len(dates), "acf1":round(float(pd.Series(monthly(annual)).autocorr()),4),
                "sensitivity":[bootstrap(k,499) for k in (14,30,60)] if df==10 else []}
+    if df == 10:
+        # 同一历月的 E[B·M] - E[B]E[M] 等于经验协方差。
+        # B 含还原因子、站点与日期项，M 包含全部天气项。
+        base, mult = np.exp(mu-weather)*smear, np.exp(weather)
+        audit = []
+        for m in range(1,13):
+            j = data.month.to_numpy()==m
+            cov = np.mean((base[j]-base[j].mean())*(mult[j]-mult[j].mean()))
+            audit.append({"month":m,"n":int(j.sum()),"covariance":float(cov),
+                          "mean_weather":float((actual[j]-same_month[j]).mean())})
+        details["weather_audit"] = audit
     return actual, same_month, annual, details
 
 
 def summarise(data, rf, metrics):
     d = data.copy()
     d["fitted"], d["pm25_gam_seasonal_norm"], d["pm25_gam_norm"], detail = normalized_gam(d)
-    detail["df_sensitivity"] = {str(df): normalized_gam(d,df)[-1]["slope"] for df in (8,12)}
+    # 对每种时间基函数设定，同时比较趋势、去趋势后季节幅度和年度分解。
+    sensitivity = []
+    detail["df_sensitivity"] = {}
+    for k in (8,10,12):
+        if k == 10:
+            f,n,a,t = d.fitted,d.pm25_gam_seasonal_norm,d.pm25_gam_norm,detail
+        else:
+            f,n,a,t = normalized_gam(d,k)
+        detail["df_sensitivity"][str(k)] = t["slope"]
+        temp = d[["obs_year","month","ym","time_year","PM25"]].copy()
+        temp["standard"],temp["weather"],temp["unexplained"] = n, f-n, d.PM25-f
+        temp["annual"] = a
+        m = temp.groupby("ym")[["month","time_year","annual"]].mean()
+        trend = theilslopes(m.annual,m.time_year).slope
+        seasonal = (m.annual-trend*m.time_year).groupby(m.month).mean()
+        amplitude = seasonal.max()-seasonal.min()
+        for year,group in temp.groupby("obs_year"):
+            sensitivity.append({"basis":k,"obs_year":year,"annual_slope":trend,
+                                "month_range_detrended":amplitude,
+                                **group[["PM25","standard","weather","unexplained"]].mean().to_dict()})
+    pd.DataFrame(sensitivity).to_csv(metrics/"gam_basis_sensitivity.csv",index=False)
     d["pm25_obs"] = d.PM25
     d["weather"] = d.fitted - d.pm25_gam_seasonal_norm
     d["unexplained"] = d.pm25_obs - d.fitted

@@ -531,6 +531,21 @@ def run_regression_pipeline():
         ("prep", rf_norm_prep),
         ("reg", RandomForestRegressor(n_estimators=120, max_depth=18, min_samples_leaf=5, n_jobs=-1, random_state=42)),
     ])
+    # 独立诊断 RF 的对数还原偏差，只使用前两年建树、第三年估计校准因子。
+    from sklearn.base import clone
+    early = train_df[train_df.date < "2015-03-01"]
+    cal = train_df[train_df.date >= "2015-03-01"]
+    check_rf = clone(rf_norm_model).fit(early, early.log_PM25)
+    pred_test = check_rf.predict(test_df)
+    bias_rows = []
+    for method,ref in [("naive",None),("training",early),("calibration",cal)]:
+        factor = 1. if ref is None else float(np.exp(ref.log_PM25 - check_rf.predict(ref)).mean())
+        pred = np.maximum(0,np.exp(pred_test)*factor-1)
+        bias_rows.append({"method":method, "factor":factor, "test_n":len(test_df),
+                          "observed_mean":test_df.PM25.mean(), "predicted_mean":pred.mean(),
+                          "bias":(pred-test_df.PM25).mean(),"mae":mean_absolute_error(test_df.PM25,pred)})
+    pd.DataFrame(bias_rows).to_csv(METRICS_DIR/"rf_retransform_holdout.csv",index=False)
+
     rf_norm_model.fit(reg_df, reg_df["log_PM25"].values)
     rf_norm_resid = reg_df["log_PM25"].values - rf_norm_model.predict(reg_df)
     rf_norm_smear = float(np.mean(np.exp(rf_norm_resid)))

@@ -8,7 +8,38 @@ from sklearn.linear_model import Ridge
 from sklearn.ensemble import HistGradientBoostingRegressor
 from sklearn.metrics import mean_absolute_error, r2_score, mean_squared_error
 
-from protocol import next_day
+from protocol import next_day, valid_days
+
+
+def scenario_pool(df, features):
+    """仅按输入日天气和浓度分类。回放要求次日实测可用，不按误差筛选。"""
+    _, holdout = next_day(df, features)
+    d = valid_days(holdout).sort_values(["station", "date"])
+    filters = {
+        "冬季静稳高湿雾霾": (d.season=="Winter") & (d.RH>=70) & (d.PM25>150) & (d.WSPM<1.5),
+        "西北强风": (d.wind_u>0) & (d.wind_v<0) & (d.WSPM>=3.5),
+        "春季晴好通风": (d.season=="Spring") & (d.PM25<=35) & (d.WSPM>=2),
+        "夏季高湿降雨": (d.season=="Summer") & (d.RAIN>1) & (d.RH>70),
+        "自选站点日": d.PM25.notna(),
+    }
+    return d, filters
+
+
+def export_scenarios(df, engine, metrics):
+    d, filters = scenario_pool(df,engine["forecast_features"])
+    rows = []
+    for name, mask in filters.items():
+        if name == "自选站点日":
+            continue
+        case = d[mask].head(1)
+        row = case.iloc[0]
+        mean, lo, hi, p = distribution(engine, case)
+        rows.append({"scenario":name, "station":row.station, "date":row.date,
+                     "target_date":row.target_date, "PM25":row.PM25, "PM25_next":row.PM25_next,
+                     "prediction":mean[0], "lower":lo[0], "upper":hi[0],
+                     **{f"p{i}":v for i,v in enumerate(p[0])},
+                     "alert_r5":int(p[0,3]>=1/6), "abs_error":abs(row.PM25_next-mean[0])})
+    pd.DataFrame(rows).to_csv(metrics/"scenario_replay.csv",index=False,float_format="%.8f")
 
 
 def distribution(engine, frame):
@@ -24,8 +55,6 @@ def distribution(engine, frame):
 def forecast_experiment(df, features, metrics):
     tr, test = next_day(df, features)
     fit = tr[tr.target_date < "2015-03-01"]
-    valid = fit[fit.target_date >= "2014-03-01"]
-    early = fit[fit.target_date < "2014-03-01"]
     cal = tr[tr.target_date >= "2015-03-01"]
     def estimator(label):
         model = (Ridge(alpha=float(label.split("=")[-1])) if label.startswith("Ridge") else
@@ -37,12 +66,22 @@ def forecast_experiment(df, features, metrics):
         ]), model)
     # 只在 Y2 比较候选项，Y3 整年保留给校准，不用它来选择模型。
     candidates = ["Ridge α=" + str(x) for x in (.1, 1, 10, 100, 1000)] + ["HistGradientBoosting"]
-    loss = {}
-    for name in candidates:
-        fitted = estimator(name).fit(early, early.log_PM25_next)
-        smear = np.exp(early.log_PM25_next - fitted.predict(early)).mean()
-        pred = np.maximum(0, np.exp(fitted.predict(valid))*smear - 1)
-        loss[name] = mean_absolute_error(valid.PM25_next, pred)
+    folds = []
+    for start in pd.date_range("2014-03-01",periods=4,freq="3MS"):
+        end = start + pd.DateOffset(months=3)
+        early = fit.loc[fit.target_date < start]
+        valid = fit.loc[fit.target_date.between(start,end,inclusive="left")]
+        for name in candidates:
+            fitted = estimator(name).fit(early, early.log_PM25_next)
+            smear = np.exp(early.log_PM25_next - fitted.predict(early)).mean()
+            pred = np.maximum(0, np.exp(fitted.predict(valid))*smear - 1)
+            folds.append({"model":name,"train_end":early.target_date.max(),"valid_from":start,
+                          "valid_to":end-pd.Timedelta(days=1),"n":len(valid),
+                          "MAE":mean_absolute_error(valid.PM25_next,pred)})
+    scores = pd.DataFrame(folds)
+    scores.to_csv(metrics/"forecast_rolling_cv.csv",index=False)
+    loss = {name:float(np.average(rows.MAE,weights=rows.n))
+            for name,rows in scores.groupby("model",sort=False)}
     winner = min(loss, key=loss.get)
     contenders = [min(candidates[:-1], key=loss.get), candidates[-1]]
     results = []
@@ -65,6 +104,7 @@ def forecast_experiment(df, features, metrics):
             out["p_heavy"] = prob[:, 3]
             out["covered"] = out.PM25_next.between(low, high)
             out["width"] = high - low
+    export_scenarios(df,best,metrics)
     out.to_csv(metrics / "forecast_holdout.csv", index=False, float_format="%.6f")
     def interval(block):
         return {"n": len(block), "coverage": round(float(block.covered.mean()), 4),

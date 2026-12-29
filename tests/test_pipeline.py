@@ -2,6 +2,7 @@
 from pathlib import Path
 import json
 import sys
+import tarfile
 import unittest
 
 import joblib
@@ -34,9 +35,18 @@ class Pipeline(unittest.TestCase):
         cls.df = read_panel(ROOT / "data")
         cls.s1, cls.s2, cls.s3, cls.s4 = [summary(n) for n in ("01","02","03","04")]
 
+    def test_bundled_data(self):
+        data = ROOT / "data"
+        self.assertLess(sum(p.stat().st_size for p in data.rglob("*") if p.is_file()), 10_000_000)
+        with tarfile.open(data/"hourly.tar.xz", "r:xz") as tar:
+            names = tar.getnames()
+        expected = {f"PRSA_Data_{s}_20130301-20170228.csv" for s in self.df.station.unique()}
+        self.assertCountEqual(names, expected)
+        self.assertEqual(self.s1["total_hourly_rows"], len(self.df)*24)
+
     def test_observed_targets(self):
         d = self.df
-        raw = pd.read_csv(ROOT/"data/beijing_daily_panel_raw.csv", parse_dates=["date"])
+        raw = pd.read_csv(ROOT/"data/beijing_daily_panel_raw.csv.xz", parse_dates=["date"])
         raw = raw.set_index(["station","date"])
         self.assertTrue(raw.index.is_unique)
         keys = pd.MultiIndex.from_frame(d[["station","date"]])
@@ -88,6 +98,45 @@ class Pipeline(unittest.TestCase):
         self.assertIn("cos_doy", self.s2["vif_selected"])
         self.assertEqual(len(self.s3["lmm_diagnostics"]["station_acf"]),7)
         self.assertEqual(len(list((ROOT/"outputs/figures").glob("fig*.png"))),10)
+
+    def test_forecast_selection_windows(self):
+        d = csv("forecast_rolling_cv")
+        loss = self.s3["forecast_interval"]["validation_mae"]
+        self.assertEqual(set(loss), set(d.model))
+        for name, group in d.groupby("model"):
+            self.assertEqual(group.valid_from.tolist(),["2014-03-01","2014-06-01","2014-09-01","2014-12-01"])
+            self.assertTrue((group.train_end < group.valid_from).all())
+            self.assertEqual(group.valid_to.max(),"2015-02-28")
+            self.assertAlmostEqual(np.average(group.MAE,weights=group.n),loss[name])
+
+    def test_sensitivity_outputs(self):
+        basis = csv("gam_basis_sensitivity")
+        self.assertEqual(basis.groupby("basis").size().to_dict(),{8:4,10:4,12:4})
+        np.testing.assert_allclose(basis.PM25,basis.standard+basis.weather+basis.unexplained)
+        reference = csv("annual_weather_emission_decomposition")
+        np.testing.assert_allclose(basis.loc[basis.basis==10,"weather"],reference.weather)
+        audit = self.s3["meteorological_normalisation_trends"]["gam_normalised"]["weather_audit"]
+        self.assertEqual(len(audit),12)
+        for row in audit:
+            self.assertAlmostEqual(row["covariance"], row["mean_weather"])
+        rf = csv("rf_retransform_holdout")
+        np.testing.assert_allclose(rf.bias,rf.predicted_mean-rf.observed_mean)
+        self.assertTrue((rf.test_n==self.s3["sample_sizes"]["test"]).all())
+        odds = csv("ordinal_sensitivity")
+        self.assertTrue((odds.n==self.s4["train_n"]).all())
+        np.testing.assert_allclose(odds.OR,np.exp(odds.beta))
+
+    def test_real_scenarios(self):
+        examples = csv("scenario_replay")
+        self.assertEqual(examples.scenario.nunique(),4)
+        cols = ["station","date","target_date"]
+        scored = examples.merge(csv("forecast_holdout"),on=cols,validate="1:1")
+        self.assertEqual(len(scored),4)
+        for field in ["PM25_next","prediction","lower","upper"]:
+            np.testing.assert_allclose(scored[field+"_x"],scored[field+"_y"],atol=1e-6)
+        np.testing.assert_allclose(examples[["p0","p1","p2","p3"]].sum(axis=1),1.)
+        np.testing.assert_allclose(scored.p3,scored.p_heavy,atol=1e-6)
+        np.testing.assert_array_equal(examples.alert_r5,examples.p3>=1/6)
 
     def test_readme_summary(self):
         from release import metrics_text
@@ -193,7 +242,12 @@ class StreamlitViews(unittest.TestCase):
         self.assertEqual(len(options),5)
         for preset in options:
             app.segmented_control[0].set_value(preset).run()
-            self.assertIn("重污染概率",check())
+            body = check()
+            self.assertIn("重污染概率",body)
+            if preset != "自选站点日":
+                case = csv("scenario_replay").set_index("scenario").loc[preset]
+                self.assertIn(f"次日实测 {case.PM25_next:.2f}",body)
+                self.assertIn(f"重污染概率 {case.p3:.1%}",body)
         app.checkbox(key="custom_inputs").check().run()
         check()
         self.assertEqual(len(app.number_input),8)
@@ -201,3 +255,5 @@ class StreamlitViews(unittest.TestCase):
         app.selectbox[-1].set_value("NW · 西北风").run()
         app.slider[0].set_value(6).run()
         self.assertIn("修改后的假设条件",check())
+        self.assertIn("不评分"," ".join(c.value for c in app.caption))
+        self.assertNotRegex(check(),r"次日实测 [0-9]")

@@ -4,9 +4,11 @@ import json
 from pathlib import Path
 from zipfile import ZipFile, ZIP_DEFLATED
 
+from team import GROUP, TEAM, PROJECT, VIDEO
+
 ROOT = Path(__file__).resolve().parents[1]
 MET = ROOT/"outputs"/"metrics"
-PACKAGE = ROOT/"北京空气质量时空混合建模与气象归一化归因预警系统_期末提交.zip"
+PACKAGE = ROOT/"第15组_北京空气质量_期末提交.zip"
 
 
 def read_summary(prefix):
@@ -22,6 +24,9 @@ def metrics_text():
     forecast, = [r for r in s3["task_r2_nextday_forecast"] if r["selected"]]
     c = s3["forecast_interval"]["coverage_by_group"]
     cls = next(r for r in s4["binary_models"] if r["model"].startswith("GAM-Logit"))
+    logistic = next(r for r in s4["binary_models"] if r["model"].startswith("二元 Logistic"))
+    with (MET/"gam_basis_sensitivity.csv").open(encoding="utf-8-sig") as f:
+        slopes = {r["basis"]: float(r["annual_slope"]) for r in csv.DictReader(f)}
     auc = s4["auc_comparison"]
     r = next(x for x in s4["cost_sensitive_table"] if x["cost_ratio_FN_to_FP"]==5)
     trend = s3["meteorological_normalisation_trends"]["gam_normalised"]
@@ -37,6 +42,10 @@ def metrics_text():
 | 代价比 r=5 | 召回率 {r['default_05_recall']:.2%} → {r['opt_recall']:.2%}，精确率 {r['default_05_precision']:.2%} → {r['opt_precision']:.2%} | 漏报 {r['FN']}，误报 {r['FP']}，相对阈值 0.5 的加权代价降幅 {r['cost_reduction_pct']:.2f}% |
 | 浓度四档 | 联合 Wald {w['wald']:.2f}，自由度 {w['df']} | 多重校正后 {w['n_adjusted']}/{w['features']} 项有斜率差异 |
 | 全年气候基准 | GAM 年斜率 {trend['slope']:+.2f} µg/m³ | 固定设计、30 日分块重拟合的 95% 经验区间 [{lo:+.2f}, {hi:+.2f}] |
+
+普通 Logistic 的 AP 为 {logistic['PR_AUC']:.4f}，Brier 分数为 {logistic['Brier']:.4f}，GAM-Logit 对应为 {cls['PR_AUC']:.4f} 和 {cls['Brier']:.4f}。前者在这两项上表现更好。ROC-AUC 差值区间包含 0，无法据此判定扩展模型整体更优。
+
+时间样条取 {'、'.join(slopes)} 个基函数时，年斜率依次为 {'、'.join(f'{s:+.2f}' for s in slopes.values())} µg/m³。不同设定下的[剩余季节波动与年度分解](outputs/metrics/gam_basis_sensitivity.csv)有明显差异。
 
 末年**同比**观测变化为 {float(last['pm25_obs_yoy']):+.3f} µg/m³，分为同月标准天气下预测变化 {float(last['pm25_gam_seasonal_norm_yoy']):+.3f}、模型天气项 {float(last['weather_yoy']):+.3f} 和未解释残差 {float(last['unexplained_yoy']):+.3f} µg/m³。"""
 
@@ -65,10 +74,29 @@ def verify_materials():
     coverage = source["forecast_interval"]["coverage_by_group"]
     keys = [f"{selected['MAE_orig']:.2f}",f"{coverage['all']['coverage']:.2%}",
             f"{coverage['above150']['coverage']:.2%}",f"{read_summary('04')['parallel_wald']['wald']:.2f}"]
+    keys.extend([GROUP] + [v for name, sid, *_ in TEAM for v in (name, sid)])
+    if any(not s.has_notes_slide or not s.notes_slide.notes_text_frame.text.strip() for s in deck.slides):
+        raise ValueError("缺少逐页答辩备注")
+    script = (ROOT/"ppt/四人答辩讲稿.md").read_text(encoding="utf8")
+    captions = (ROOT/"video/demo.srt").read_text(encoding="utf8")
+    if any(name not in script or sid not in script for name, sid, *_ in TEAM):
+        raise ValueError("讲稿中的成员信息不完整")
+    with (MET/"scenario_replay.csv").open(encoding="utf-8-sig") as f:
+        replay = list(csv.DictReader(f))
+    if not all(k in captions for k in keys[:3]) or any(
+        f"{float(row[k]):.2f}" not in captions for row in replay for k in ("prediction", "PM25_next")
+    ):
+        raise ValueError("字幕与当前模型不一致，请重新录制演示")
+    with (ROOT/"video/demo.mp4").open("rb") as f:
+        if f.read(8)[4:] != b"ftyp":
+            raise ValueError("缺少可识别的 MP4 视频")
     for path in [doc, slides]:
         with ZipFile(path) as z:
             body = " ".join(z.read(k).decode("utf-8") for k in z.namelist()
                             if k=="word/document.xml" or (k.startswith("ppt/slides/slide") and k.endswith(".xml")))
+            links = " ".join(z.read(k).decode("utf-8") for k in z.namelist() if k.endswith(".rels"))
+            if PROJECT not in links or VIDEO not in links:
+                raise ValueError(f"项目或视频链接有误: {path.name}")
             if not all(v in body for v in keys):
                 raise ValueError(f"关键数字与实验结果不一致: {path.name}")
     if metrics_text() not in (ROOT/"README.md").read_text(encoding="utf-8"):
@@ -78,8 +106,9 @@ def verify_materials():
 def package():
     verify_materials()
     paths = [ROOT/file for file in ["README.md","requirements.txt","LICENSE","AGENT_GUIDE.md",
-                                   ".gitignore",".streamlit/config.toml"]]
-    for pattern in ["code/*.py","tests/*.py","data/*.csv","data/*.md","outputs/figures/fig*.png",
+                                   ".gitignore",".streamlit/config.toml","requirements-video.txt",
+                                   "ppt/四人答辩讲稿.md","video/demo.mp4","video/demo.srt","video/replay.png"]]
+    for pattern in ["code/*.py","tests/*.py","data/*.csv","data/*.xz","data/*.md","outputs/figures/fig*.png",
                     "outputs/models/*.joblib","outputs/metrics/*.csv","outputs/metrics/*.json"]:
         paths.extend(sorted(ROOT.glob(pattern)))
     for pattern in ["report/项目报告*.docx","report/项目报告*.pdf","ppt/答辩PPT*.pptx"]:

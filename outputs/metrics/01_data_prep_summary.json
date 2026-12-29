@@ -283,9 +283,11 @@
     }
   ],
   "data_files_size_mb": {
-    "beijing_daily_modeling.csv": 5.595,
-    "beijing_daily_panel_raw.csv": 2.543,
+    "beijing_daily_modeling.csv.xz": 1.049,
+    "beijing_daily_panel_raw.csv.xz": 0.548,
+    "hourly.tar.xz": 5.596,
+    "README_DATA.md": 0.004,
     "stations_metadata.csv": 0.001
   },
-  "total_data_size_mb": 8.139
+  "total_data_size_mb": 7.198
 }

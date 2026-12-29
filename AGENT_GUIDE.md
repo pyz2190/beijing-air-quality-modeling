@@ -9,7 +9,7 @@
 | 从小时记录复算 | `python code/run_all.py` |
 | 同时重建文档和提交包 | `python code/run_all.py --release` |
 
-完整重建将更新 data、outputs 和 README 自动结果区。首次运行需访问 UCI 或提供原始压缩包。发布还需要已安装中文字体和 LibreOffice，导出使用独立临时配置目录。ZIP 保留仓库目录结构、许可及测试，不含原始缓存和虚拟环境。
+完整重建将更新 data、outputs 和 README 自动结果区。随包的 data/hourly.tar.xz 包含 12 份 UCI 小时表，可离线复算。两张日表使用 XZ 无损压缩。发布还需要已安装中文字体和 LibreOffice，导出使用独立临时配置目录。ZIP 保留仓库目录结构、许可及测试，包含小时观测、视频与讲稿。录制脚本使用单独的环境，步骤见 README。
 
 ## 修改时的检查点
 

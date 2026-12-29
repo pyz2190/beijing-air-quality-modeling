@@ -12,12 +12,12 @@
     "n_fit": 8500,
     "n_calibration": 4272,
     "validation_mae": {
-      "Ridge α=0.1": 43.785672149784624,
-      "Ridge α=1": 43.77492243276944,
-      "Ridge α=10": 43.66417674519359,
-      "Ridge α=100": 42.59995957172283,
-      "Ridge α=1000": 39.05739782018757,
-      "HistGradientBoosting": 43.89907272189563
+      "Ridge α=0.1": 39.711030457903156,
+      "Ridge α=1": 39.706080720624556,
+      "Ridge α=10": 39.65485490691791,
+      "Ridge α=100": 39.173846865743464,
+      "Ridge α=1000": 37.86443299635804,
+      "HistGradientBoosting": 40.81012598161252
     },
     "coverage_by_group": {
       "all": {
@@ -146,7 +146,7 @@
     {
       "model": "Ridge α=1000",
       "selected": true,
-      "validation_MAE": 39.057,
+      "validation_MAE": 37.864,
       "R2_orig": 0.3837,
       "RMSE_orig": 56.58,
       "MAE_orig": 37.05
@@ -154,7 +154,7 @@
     {
       "model": "HistGradientBoosting",
       "selected": false,
-      "validation_MAE": 43.899,
+      "validation_MAE": 40.81,
       "R2_orig": 0.2847,
       "RMSE_orig": 60.95,
       "MAE_orig": 40.32
@@ -246,8 +246,83 @@
           ]
         }
       ],
+      "weather_audit": [
+        {
+          "month": 1,
+          "n": 1470,
+          "covariance": -0.3987868155431888,
+          "mean_weather": -0.39878681554318385
+        },
+        {
+          "month": 2,
+          "n": 1309,
+          "covariance": -0.4136715715489662,
+          "mean_weather": -0.413671571548965
+        },
+        {
+          "month": 3,
+          "n": 1450,
+          "covariance": -9.515146249094862,
+          "mean_weather": -9.51514624909485
+        },
+        {
+          "month": 4,
+          "n": 1396,
+          "covariance": -9.840724487977596,
+          "mean_weather": -9.8407244879776
+        },
+        {
+          "month": 5,
+          "n": 1434,
+          "covariance": -4.979554682965748,
+          "mean_weather": -4.979554682965755
+        },
+        {
+          "month": 6,
+          "n": 1397,
+          "covariance": -2.668445211331742,
+          "mean_weather": -2.6684452113317407
+        },
+        {
+          "month": 7,
+          "n": 1438,
+          "covariance": -0.8888611441195821,
+          "mean_weather": -0.8888611441195928
+        },
+        {
+          "month": 8,
+          "n": 1464,
+          "covariance": -0.8359902671006628,
+          "mean_weather": -0.8359902671006646
+        },
+        {
+          "month": 9,
+          "n": 1380,
+          "covariance": -2.0146269172573756,
+          "mean_weather": -2.0146269172573765
+        },
+        {
+          "month": 10,
+          "n": 1444,
+          "covariance": -11.00170414293621,
+          "mean_weather": -11.001704142936205
+        },
+        {
+          "month": 11,
+          "n": 1414,
+          "covariance": -11.277072051816901,
+          "mean_weather": -11.277072051816912
+        },
+        {
+          "month": 12,
+          "n": 1439,
+          "covariance": -5.379102849412842,
+          "mean_weather": -5.379102849412845
+        }
+      ],
       "df_sensitivity": {
         "8": -4.382,
+        "10": -5.397,
         "12": -4.69
       }
     },

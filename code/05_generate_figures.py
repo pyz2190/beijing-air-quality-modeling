@@ -450,7 +450,7 @@ def fig07_meteorological_normalisation(s3):
     ax = axes[0]
     x = np.arange(len(mon))
     ax.plot(x, mon["pm25_obs"], color="#94A3B8", linewidth=1.4, marker="o", markersize=3.2, alpha=0.85, label="原始观测月均 PM2.5")
-    ax.plot(x, mon["pm25_gam_norm"], color=PALETTE["navy"], linewidth=2.6, label="GAM 气象归一化趋势（剥离天气与季节）")
+    ax.plot(x, mon["pm25_gam_norm"], color=PALETTE["navy"], linewidth=2.6, label="GAM 气象归一化趋势（固定全年气候基准）")
     ax.plot(x, mon["rf_norm_pm25"], color=PALETTE["teal"], linewidth=2.0, linestyle="--", label="RF 气象归一化趋势（Grange 2018 对照）")
 
     tr = s3["meteorological_normalisation_trends"]

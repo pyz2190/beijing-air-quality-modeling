@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """
 app.py
-《北京空气质量时空归因与重污染推演平台》交互式原型系统（Streamlit）
+《北京空气质量分析与次日预警》交互式原型系统（Streamlit）
 设计灵感融合：IQAir AirVisual（功能性 AQI 色彩语义与预报风险卡）、AQICN（站点空间排行榜与地图主视图）、
 OpenAQ / Copernicus CAMS（开放科学透明度与克制精准的观测台排版）。
 运行方式：streamlit run code/app.py
@@ -17,10 +17,10 @@ import plotly.express as px
 import plotly.graph_objects as go
 import streamlit as st
 from protocol import MET_NUM_FEATURES, valid_days, read_panel
-from forecast import distribution
+from forecast import distribution, scenario_pool
 
 st.set_page_config(
-    page_title="北京空气质量时空归因与重污染推演平台",
+    page_title="北京空气质量分析与次日预警",
     page_icon="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%230F766E' stroke-width='2'><path d='M3 15a4 4 0 0 1 4-4h9a3 3 0 1 1 0 6H7a4 4 0 0 1-4-2z'/><path d='M8 19h8M6 8h6'/></svg>",
     layout="wide",
     initial_sidebar_state="expanded",
@@ -600,8 +600,8 @@ def render_topbar():
             <div class="obs-brand">
                 <div class="obs-logo-box">{ICONS["brand"]}</div>
                 <div>
-                    <div class="obs-title">北京空气质量时空归因与重污染推演平台</div>
-                    <p class="obs-sub">UCI 北京 12 国控站观测面板（2013–2017） · GAM 风场张量积 · LMM+AR(1) · 气象归一化 · 序次代价决策</p>
+                    <div class="obs-title">北京空气质量分析与次日预警</div>
+                    <p class="obs-sub">第 15 组　·　北京 12 个监测站　·　2013 年 3 月至 2017 年 2 月　·　数据来自 UCI</p>
                 </div>
             </div>
             <div class="aqi-scale-strip">{chips}</div>
@@ -908,11 +908,11 @@ def main():
                 fig_vif = go.Figure()
                 fig_vif.add_trace(go.Bar(y=vif_plot_df["特征"], x=vif_plot_df["原始含DEWP"], name="含露点 DEWP", orientation="h", marker_color="#F87171"))
                 fig_vif.add_trace(go.Bar(y=vif_plot_df["特征"], x=vif_plot_df["剔除DEWP后"], name="移除露点后", orientation="h", marker_color="#0F766E"))
-                fig_vif.add_vline(x=10, line_dash="dash", line_color="#B91C1C", annotation_text="VIF=10 警戒线")
-                fig_vif.update_xaxes(type="log")
+                fig_vif.add_vline(x=10, line_dash="dash", line_color="#B91C1C")
+                fig_vif.update_xaxes(type="log", range=[-.04, 2.3], tickvals=[1,2,5,10,20,50,100,200])
                 fig_vif.update_yaxes(autorange="reversed")
-                fig_vif.update_layout(barmode="group", legend=dict(orientation="h", y=1.10))
-                style_plotly(fig_vif, height=420, title="多重共线性 VIF 移除露点前后对比（对数坐标）")
+                fig_vif.update_layout(barmode="group", legend=dict(x=.99, y=.04, xanchor="right", yanchor="bottom"))
+                style_plotly(fig_vif, height=420, title="移除露点前后的 VIF（对数轴，虚线为 10）")
                 st.plotly_chart(fig_vif, width="stretch")
             with c_r:
                 corr = pd.read_csv(METRICS_DIR / "spearman_corr_matrix.csv", index_col=0)
@@ -949,12 +949,12 @@ def main():
         bounds=tr_gam["sensitivity"][1]["percentile_95"]
         render_metric_strip([
             ("原始月均年斜率", f"{tr_obs['theil_sen_slope_ug_per_yr']:+.2f}", "单位 μg/m³/年", "观测", "#F1F5F9", "#475569"),
-            ("GAM 归一化年斜率", f"{tr_gam['theil_sen_slope_ug_per_yr']:+.2f}", f"30 日分块 95% 区间 [{bounds[0]:.2f}, {bounds[1]:.2f}]", "μg/m³/年", "#ECFDF5", "#15803D"),
+            ("GAM 归一化年斜率", f"{tr_gam['theil_sen_slope_ug_per_yr']:+.2f}", f"30 日分块 95% 条件区间 [{bounds[0]:.2f}, {bounds[1]:.2f}]", "μg/m³/年", "#ECFDF5", "#15803D"),
             ("RF 归一化年斜率", f"{tr_rf['theil_sen_slope_ug_per_yr']:+.2f}", "按全年气象与季节联合抽样", "μg/m³/年", "#F0FDFA", "#0F766E"),
             ("末年同比变化", f"{last.pm25_obs_yoy:+.2f}", f"天气项 {last.weather_yoy:+.2f}，残差 {last.unexplained_yoy:+.2f}", "μg/m³", "#FFF7ED", "#C2410C"),
         ])
         render_section_heading("wind","历史天气条件与 PM2.5 变化",
-            "月度趋势使用全年气候基准。年度分解保留季节，分别列出同月标准天气下的预测、天气差异与残差。归一化浓度不能单独识别排放变化。")
+            "月度趋势按全年气候平均，仍可能残留季节性。年度分解使用同月天气基准。归一化浓度不能单独识别排放变化。")
 
         show_series = st.multiselect(
             "切换叠加曲线",
@@ -995,7 +995,7 @@ def main():
                                     ("weather","天气项","#DC2626"),("unexplained","残差","#64748B")]:
                 fig_dec.add_trace(go.Bar(x=sub_a.obs_year,y=sub_a[col+"_yoy"],name=label,marker_color=color))
             fig_dec.add_hline(y=0, line_color="#334155", line_width=1)
-            fig_dec.update_layout(barmode="group", legend=dict(orientation="h", y=1.14))
+            fig_dec.update_layout(barmode="group", legend=dict(orientation="h", y=-.18))
             style_plotly(fig_dec, height=360, title="与上一观测年度相比")
             fig_dec.update_yaxes(title_text="变化量 (μg/m³)")
             st.plotly_chart(fig_dec, width="stretch")
@@ -1098,6 +1098,7 @@ def main():
                 fig_dca.update_yaxes(title_text="净获益 Net Benefit", range=[-0.02, 0.13])
                 st.plotly_chart(fig_dca, width="stretch")
 
+            st.caption(f"重污染占比 {s4['test_heavy_rate_pct']:.2f}%。普通 Logistic 的平均精确率更高，Brier 更低。两者的 AUC 差值区间跨零。")
             st.dataframe(tables["bin_comp"].rename(columns={"PR_AUC":"AP"}), width="stretch")
 
         with t2:
@@ -1132,7 +1133,8 @@ def main():
 
             with b_col2:
                 st.markdown('<div style="font-size:0.92rem;font-weight:700;color:#0F172A;margin-bottom:0.45rem;">4 级序次预警模型综合对照</div>', unsafe_allow_html=True)
-                st.dataframe(tables["ord_comp"], width="stretch", height=330)
+                st.dataframe(tables["ord_comp"], width="stretch", height=307)
+                st.caption("LDA 的准确率与宏 F1 较高，多项 Logistic 的宏 AUC 较高、RPS 较低。有序与普通多项模型共用 16 项输入。")
 
     # ==========================================================
     # 视图 5：极端气象交互推演沙盘（IQAir 预报卡 + Windy 控制台风格）
@@ -1144,12 +1146,7 @@ def main():
         ranges = s3["forecast_interval"]["coverage_by_group"]
         render_science_note(f"次日浓度模型为 {reg_art['forecast_name']}。第 10–90 分位区间在留出年覆盖 {ranges['all']['coverage']:.1%}，"
             f"实际重污染日仅覆盖 {ranges['above150']['coverage']:.1%}。模拟结果不用于发布预警或作健康判断。",warn=True)
-        available = valid_days(df[df.split=="test"]).dropna(subset=reg_art["forecast_features"])
-        options = {"冬季静稳高湿雾霾": (available.season=="Winter") & (available.RH>=70) & (available.PM25>150) & (available.WSPM<1.5),
-                   "西北强风": (available.wind_u>0) & (available.wind_v<0) & (available.WSPM>=3.5),
-                   "春季晴好通风": (available.season=="Spring") & (available.PM25<=35) & (available.WSPM>=2),
-                   "夏季高湿降雨":(available.season=="Summer") & (available.RAIN>1) & (available.RH>70),
-                   "自选站点日": available.PM25.notna()}
+        available,options = scenario_pool(df,reg_art["forecast_features"])
         preset_name = st.segmented_control("历史情景",list(options),default=list(options)[0]) or list(options)[0]
         base = available[options[preset_name]]
         col_in,col_out = st.columns([.95,1.32],gap="large")
@@ -1159,8 +1156,13 @@ def main():
             choose = base[base.station==station].set_index("date").sort_index()
             day = st.selectbox("输入日期",choose.index.tolist(),format_func=lambda t:t.strftime("%Y-%m-%d"))
             original = choose.loc[day]
-            row = original.to_dict()
-            st.caption("开启调整后可修改当日条件，滞后量和其他污染物保持该站当日记录。")
+            row = {k:v for k,v in original.items() if not k.startswith("target_") and not k.endswith("_next")}
+            st.caption("只调整所选当日输入。过去浓度和其他污染物沿用历史记录。")
+            with st.expander("数据来源和历史输入"):
+                st.write(f"该站当日有效 {int(original.PM25_valid_hrs)} 小时。昨日浓度 {original.PM25_lag1:.2f}，"
+                         f"此前 3 日、7 日均值分别为 {original.PM25_roll3_mean:.2f} 和 {original.PM25_roll7_mean:.2f} μg/m³。")
+                st.write("预设按输入日条件筛选，同时要求次日实测有效。按站点代码和日期排序，默认取第一条。"
+                         "次日实测只用于核对，模型不读取未来浓度。更改风速或风向时会同步更新风分量。")
             custom = st.checkbox("调整情景输入",key="custom_inputs")
             if custom:
                 key = f"{station}-{day.date()}"
@@ -1200,7 +1202,7 @@ def main():
         p_heavy=p4[-1]
         p_star=1/(1+policy_r)
         lv=PM_LEVELS[int(np.argmax(p4))]
-        status_label,status_icon=("超过模拟阈值",ICONS["alert"]) if p_heavy>=p_star else ("低于模拟阈值",ICONS["check"])
+        status_label,status_icon=("触发模拟预警",ICONS["alert"]) if p_heavy>=p_star else ("未触发预警",ICONS["check"])
         adv=[("预测日期",str((day+pd.Timedelta(days=1)).date())),
              ("输入来源","修改后的假设条件" if custom else "历史观测与滞后特征"),
              ("判定口径","次日 PM2.5 日均浓度超过 150 μg/m³")]
@@ -1236,7 +1238,14 @@ def main():
                 unsafe_allow_html=True,
             )
 
-            st.caption("此处概率由次日浓度模型的校准误差分布推算，与预警页独立训练的 GAM-Logit 分开评估。")
+            if custom:
+                st.caption("已进入假设情景。修改后的条件没有对应的真实次日结果，不评分。")
+            else:
+                observed = original.PM25_next
+                verdict = ("命中" if observed>150 else "误报") if p_heavy>=p_star else ("漏报" if observed>150 else "正确排除")
+                render_science_note(f"次日实测 {observed:.2f} μg/m³，绝对误差 {abs(observed-fc_pm25):.2f} μg/m³。"
+                                    f"按 r={policy_r} 回放为{verdict}。",warn=verdict in ("误报","漏报"))
+            st.caption("沙盘概率来自次日浓度模型的校准误差分布，与预警页的 GAM-Logit 分开评估。")
             grade_names = ["优 (≤35)", "良 (35–75)", "轻中度 (75–150)", "重度+ (>150)"]
             grade_cols = [x["color"] for x in PM_LEVELS]
             fig_p4 = go.Figure(go.Bar(

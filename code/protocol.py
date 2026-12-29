@@ -17,7 +17,7 @@ def valid_days(df):
 
 
 def read_panel(directory):
-    d = pd.read_csv(directory / "beijing_daily_modeling.csv", parse_dates=["date", "target_date"])
+    d = pd.read_csv(directory / "beijing_daily_modeling.csv.xz", parse_dates=["date", "target_date"])
     if d.duplicated(["station", "date"]).any():
         raise ValueError("站点日期重复")
     return d.sort_values(["station", "date"]).reset_index(drop=True)

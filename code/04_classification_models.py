@@ -415,6 +415,21 @@ def run_classification_pipeline():
     pd.DataFrame(ord_coef_rows).to_csv(METRICS_DIR / "ordinal_logit_params.csv", index=False)
 
     # 同一组 16 项变量、同一标准化和训练样本，比较无惩罚多项与有序 Logit。
+    # 相同样本和标准化尺度，逐组去掉相关变量，检查有序模型系数漂移。
+    checks = []
+    for label,drop in [("full",[]),("no_calm",["calm_ratio"]),("no_speed",["WSPM"]),
+                       ("no_vector",["wind_u","wind_v"]),("no_NO2",["NO2"]),
+                       ("no_current_PM",["log_PM25","PM25_diff_1d"])]:
+        x = X_ord_tr_df.drop(columns=drop)
+        fit = ord_res if not drop else OrderedModel(y_ord_tr,x,distr="logit").fit(
+            method="bfgs",maxiter=250,disp=False)
+        if not fit.mle_retvals["converged"]:
+            raise RuntimeError(f"有序回归敏感性模型未收敛 {label}")
+        for term in ("WSPM","calm_ratio","CO"):
+            if term in x:
+                checks.append({"specification":label,"feature":term,"n":len(x),
+                               "beta":fit.params[term],"OR":np.exp(fit.params[term])})
+    pd.DataFrame(checks).to_csv(METRICS_DIR/"ordinal_sensitivity.csv",index=False)
     parallel = parallel_wald(X_ord_tr_df,y_ord_tr,train_df.target_date)
     mn_model = sm.MNLogit(y_ord_tr,sm.add_constant(X_ord_tr_df)).fit(method="newton",maxiter=200,disp=False)
     if not mn_model.mle_retvals["converged"]:

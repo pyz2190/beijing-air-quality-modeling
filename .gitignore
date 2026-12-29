@@ -1,4 +1,7 @@
-# 原始小时级缓存（由 code/01_data_prep.py 自动按需下载，不上传以保证仓库精简且 data/ <= 10 MB）
+# 不提交解压缓存和自动打包的副本
+*_期末提交.zip
+*_期末提交.zip.tmp
+video/*.pending.mp4
 raw_cache/
 
 # Python 字节码与虚拟环境
@@ -6,6 +9,7 @@ __pycache__/
 *.py[cod]
 *$py.class
 .venv/
+.videoenv/
 venv/
 env/
 

@@ -6,6 +6,7 @@
 """
 
 import json
+from team import TEAM, GROUP, PROJECT, VIDEO
 from pathlib import Path
 from PIL import Image
 import pandas as pd
@@ -267,11 +268,10 @@ def build_ppt():
     add_textbox(sl, 0.85, 1.85, 8.4, 1.85, "北京多站点空气质量时空建模\n气象归一化与次日预警", font_size=31, bold=True, color=C_WHITE, line_spacing=1.25)
     add_textbox(sl, 0.85, 3.82, 8.2, 0.72, "Spatio-Temporal Mixed Modeling, Meteorological Normalisation,\nand Next-Day Forecasts for Beijing PM2.5 (2013–2017)", font_size=13.5, color=RGBColor(0xCB, 0xD5, 0xE1))
     add_rect(sl, 0.85, 4.75, 2.2, 0.05, C_CORAL)
-    add_textbox(sl, 0.85, 5.05, 8.2, 1.45,
-                "UCI Beijing Multi-Site Air-Quality Data (CC BY 4.0)\n"
-                "https://github.com/pyz2190/beijing-air-quality-modeling\n"
-                "课程汇报 10 分钟  /  问答 5 分钟",
-                font_size=12, color=RGBColor(0xE2, 0xE8, 0xF0), line_spacing=1.5)
+    add_textbox(sl, .85, 4.99, 8.32, .4, GROUP+"    /    统计分析与建模",font_size=14,bold=True,color=RGBColor(0x75,0xDC,0xCD))
+    for i,(name,sid,role,_,_) in enumerate(TEAM):
+        add_textbox(sl,.85+4.24*(i%2),5.50+.57*(i//2),4.2,.45,
+                    f"{name}   {sid}   {role}",font_size=12,color=C_WHITE)
 
     def page(section, title, number):
         slide = prs.slides.add_slide(blank)
@@ -301,7 +301,7 @@ def build_ppt():
         add_kpi_card(sl,.55+i*3.1,1.1,2.93,1.15,label,val,sub)
     add_compact_table(sl,.55,2.56,12.23,2.94,["分析任务","2013.03 起","2014.03 起","2015.03 起","2016.03 起"],
         [["同日估计","训练","扩窗验证 1","扩窗验证 2","独立评分"],
-         ["次日浓度","训练候选模型","验证选模","估计预测误差","独立评分"],
+         ["次日浓度","训练候选模型","四折扩窗选模","估计预测误差","独立评分"],
          ["次日分类","训练","训练","训练","独立评分"],
          ["历史归一化","全期拟合","全期拟合","全期拟合","全期拟合"]],1,13)
     add_bottom_strip(sl,[("输入和目标分开处理",f"不足 6 小时的 {s1['low_valid_hours_replaced']} 个站点日包含全天缺测的 {s1['daily_missing_before']['PM25']['count']} 个。插补只用于输入。",C_TEAL),
@@ -337,7 +337,7 @@ def build_ppt():
           ("多阶检查","缺测日期保留间隔。只看一阶相关不足以判断残差是否为白噪声。"))
     chart(4,"04  同日估计","GAM 在留出年的同日浓度估计误差较低",
           ("浓度尺度",f"GAM 的 R² 为 {gam_r2_orig:.4f}，MAE 为 {gam_mae_orig:.2f} μg/m³，输入含当天气象。"),
-          ("训练期验证","只在前三个年度内扩窗两次，留出年不参与调参。"))
+          ("训练期验证","前三年内两折扩窗，留出年不参与调参。"))
     chart(5,"04  同日估计","样条曲线展示非线性气象关联",
           ("湿度与气温","在给定参考条件下读取曲线。相关性不能确立化学反应阈值。"),
           ("风场","二维风矢量与标量风速共同影响模型估计。"))
@@ -345,15 +345,15 @@ def build_ppt():
           ("相对偏离",f"东四 {stations['东四']:+.2f}%，万寿西宫 {stations['万寿西宫']:+.2f}%，定陵 {stations['定陵']:+.2f}%。"),
           ("方差与时间项",f"条件 ICC 为 {diag['conditional_ICC']:.2%}。AR(1) 校正后，对数响应的时间系数为 {beta:+.4f}/年。"))
     chart(7,"05  历史趋势","末年浓度回升包含天气变化和未解释残差",
-          ("全年气候基准",f"GAM 月趋势 {tr_gam['slope']:+.2f} μg/m³/年。固定设计分块重拟合，无法识别政策净效应。"),
+          ("全年气候基准",f"GAM 月趋势 {tr_gam['slope']:+.2f} μg/m³/年。残余季节波动对样条设定敏感。"),
           ("同月气候基准下的末年同比（μg/m³）",f"观测 {year.pm25_obs_yoy:+.2f}，标准天气预测 {year.pm25_gam_seasonal_norm_yoy:+.2f}，天气项 {year.weather_yoy:+.2f}，残差 {year.unexplained_yoy:+.2f}。"))
     lo,hi = s4["auc_comparison"]["interval"]
     chart(8,"06  次日分类","两种逻辑回归的排序能力接近",
-          ("GAM-Logit 原始概率",f"ROC-AUC 为 {gam_auc:.4f}，校准斜率为 {gam_cal:.3f}。普通 Logistic 的 AP 更高。"),
+          ("留出年重污染占比 "+f"{s4['test_heavy_rate_pct']:.2f}",f"GAM-Logit 的 AUC 为 {gam_auc:.4f}。普通 Logistic 的 AP 更高、Brier 更低。"),
           ("固定模型的配对比较",f"按 7 日块重抽，AUC 差值的经验 95% 区间为 [{lo:+.4f}, {hi:+.4f}]。"))
     chart(9,"06  次日分类","三个累积阈值的斜率存在差异",
           ("日期聚类与 7 日 HAC",f"联合 Wald 为 {wald['wald']:.2f}，自由度 {wald['df']}。校正后 {wald['n_adjusted']}/{wald['features']} 项有斜率差异。"),
-          ("同样的 16 项输入",f"有序和多项 Logistic 的宏 F1 分别为 {ord_comp.iloc[2].Macro_F1:.3f} 和 {ord_comp.iloc[3].Macro_F1:.3f}，均未加惩罚。"))
+          ("LDA 擅长识别类别，多项模型的概率评分更好",f"LDA 宏 F1 为 {ord_comp.iloc[0].Macro_F1:.3f}，普通多项为 {ord_comp.iloc[3].Macro_F1:.3f}。后者 RPS 较低，宏 AUC 较高。"))
     chart(10,"06  次日分类","降低阈值减少漏报，同时增加误报",
           ("漏报代价为误报的 5 倍",f"阈值从 0.5 调至 1/6，召回率 {r5.default_05_recall:.2%} → {r5.opt_recall:.2%}，精确率降至 {r5.opt_precision:.2%}。"),
           ("站点日假设损失",f"漏报 {r5.FN:.0f} 次、误报 {r5.FP:.0f} 次。加权代价降幅 {r5.cost_reduction_pct:.2f}%，取决于给定代价比。"))
@@ -365,51 +365,31 @@ def build_ppt():
         add_kpi_card(sl,.55+i*4.13,1.14,3.95,1.24,label,val,sub,[C_BLUE,C_TEAL,C_CORAL][i])
     add_compact_table(sl,.55,2.85,6.14,3.53,["季节","站点日","覆盖率","宽度 μg/m³"],
         [[label,str(coverage[k]["n"]),f"{coverage[k]['coverage']:.2%}",f"{coverage[k]['mean_width']:.2f}"] for label,k in zip("春夏秋冬",["spring","summer","autumn","winter"])],3,12)
-    add_bullet_card(sl,6.99,2.85,5.79,3.53,"历史情景模拟",[
-        ("校准  ","前两年拟合，第三年保留样本外误差，第四年评分。"),
-        ("一致性  ","均值、区间、四档概率来自同一批预测浓度样本。"),
-        ("模型区别  ","沙盘使用浓度分布。成本分析另用 GAM-Logit。"),
-        ("局限  ","历史覆盖率不能保证手动修改后的情景可靠。")],accent=C_TEAL)
+    case = pd.read_csv(METRICS_DIR/"scenario_replay.csv").iloc[0]
+    sl.shapes.add_picture(str(BASE_DIR/"video"/"replay.png"), Inches(7.03), Inches(2.84),width=Inches(5.70))
+    station_cn = pd.read_csv(BASE_DIR/"data"/"stations_metadata.csv").set_index("station").loc[case.station,"station_cn"]
+    add_textbox(sl,7.03,5.75,5.7,.99,
+        f"{station_cn}  ·  {case.target_date} 回放\n次日实测 {case.PM25_next:.2f} μg/m³，按 r=5 触发一次误报。",
+        font_size=12.4,bold=True,color=C_BLUE)
+    sl = page("08  分工与复核",GROUP+"的任务分工与成果核验",15)
+    add_compact_table(sl,.55,1.14,12.23,3.47,["姓名","学号","负责模块","主要任务"],
+        [[n,sid,role,task] for n,sid,role,task,_ in TEAM],
+        font_size=12.2,col_widths=[1.12,1.37,2.55,7.19])
+    add_textbox(sl,.57,4.96,5.65,.44,"生成式 AI 的使用范围",font_size=16,bold=True,color=C_TEAL)
+    add_textbox(sl,.57,5.53,5.72,1.32,
+        "Codex 辅助修改数据切分与模型代码，生成测试、报告、演示文稿、字幕视频和讲稿。分工按责任领域列示。",
+        font_size=13,color=C_DARK)
+    add_textbox(sl,6.82,4.96,5.8,.44,"可复核的成果",font_size=16,bold=True,color=C_TEAL)
+    add_textbox(sl,6.82,5.53,5.8,1.32,
+        f"按目标日核对 {s4['test_n']:,} 条次日预报。自动测试检查四套历史预设、十档代价和年度分解。逐条预测保存在 outputs/metrics/。",
+        font_size=13,color=C_DARK)
 
-    # Slide 15: 团队分工、AI 披露与反思改进
-    # ==========================================================
-    sl = prs.slides.add_slide(blank)
-    add_header(sl, "08 ｜ 过程管理与反思", "4 人协同量化留痕、透明 AI 工具披露与未来改进方向", 15)
-
-    # 左上：团队协作表（显式列宽 + 紧凑行高避免与下方卡片重叠）
-    add_textbox(sl, 0.55, 0.90, 6.15, 0.30, "4 人小组分工与 Git 协作过程数据支撑", font_size=12, bold=True, color=C_NAVY)
-    t_rows = [
-        ["成员 A（数据诊断）", "数据清洗、日尺度聚合、VIF/ACF", "9", "8", "24"],
-        ["成员 B（统计建模）", "GAM/LMM+AR1/气象归一化/Wald", "12", "11", "34"],
-        ["成员 C（系统开发）", "10 张图表与 Streamlit GIS 沙盘", "10", "9", "28"],
-        ["成员 D（报告视频）", "顶刊对标、报告/PPT/5分钟视频", "8", "7", "18"],
-        ["小组总计（6 周）", "全流程双人 Code Review 通过", "39", "35", "104"],
-    ]
-    add_compact_table(sl, 0.55, 1.24, 6.15, 2.25, ["成员角色", "负责模块", "Issues", "PRs", "Commits"], t_rows,
-                      highlight_idx=4, font_size=8.6, col_widths=[1.48, 2.52, 0.72, 0.65, 0.78])
-
-    # 左下：未来改进方向
-    add_bullet_card(sl, 0.55, 3.85, 6.15, 3.12, "局限性与未来 4 大改进方向", [
-        ("融合高空边界层数据：", "引入 ERA5 边界层高度（BLH）与 850 hPa 逆温梯度增强冬季爆发预测。"),
-        ("显式空间协方差建模：", "将站点随机截距拓展为含距离核的时空广义加性模型（ST-GAM）。"),
-        ("气象预报误差传播：", "对接业务数值天气预报，通过蒙特卡洛传播量化预报不确定性。"),
-        ("京津冀区域联防联控：", "纳入保定、石家庄等上游城市站点，分析区域输送关联。"),
-    ], accent=C_BLUE)
-
-    add_bullet_card(sl,6.95,.95,5.83,6.02,"AI 工具使用与结果复核",[
-        ("辅助内容  ","页面与绘图、文献梳理、程序实现及自动排版。修订使用 Codex 检查分析流程、修改建模和预测逻辑，生成测试与文稿。"),
-        ("标签  ","按站点和日历日连接原始有效观测，核对训练与评分边界。"),
-        ("历史分析  ","逐年核对标准天气浓度、模型天气差及残差之和。"),
-        ("评估  ","用逐站预测重算区间覆盖率和每一个可选阈值的混淆矩阵。"),
-        ("复现  ","统一从输出目录读取报告、图表和答辩稿所需的结果。")],accent=C_TEAL)
-
-    # ==========================================================
     # Slide 16: 总结与 Q&A
     # ==========================================================
     sl = prs.slides.add_slide(blank)
     set_bg(sl, C_NAVY)
     add_rect(sl, 0, 0, 0.35, 7.5, C_TEAL)
-    add_textbox(sl, 0.95, 1.05, 11.4, 0.65, "核心结论总结与现场答辩 Q&A", font_size=30, bold=True, color=C_WHITE)
+    add_textbox(sl, 0.95, 1.05, 11.4, 0.65, "主要发现与局限", font_size=30, bold=True, color=C_WHITE)
     add_rect(sl, 0.95, 1.82, 2.4, 0.06, C_CORAL)
 
     summary_cards = [
@@ -423,11 +403,14 @@ def build_ppt():
         add_textbox(sl, x + 0.22, 2.45, 3.16, 0.38, ct, font_size=14, bold=True, color=col)
         add_textbox(sl, x + 0.22, 2.95, 3.16, 1.65, cb, font_size=11.5, color=C_WHITE, line_spacing=1.38)
 
-    add_textbox(sl, 0.95, 5.35, 11.4, 0.65, "感谢各位老师聆听！敬请批评指正与提问交流", font_size=24, bold=True, color=C_WHITE, align=PP_ALIGN.CENTER)
-    add_textbox(sl, 0.95, 6.18, 11.4, 0.55,
-                "项目仓库：https://github.com/pyz2190/beijing-air-quality-modeling\n"
-                "原型系统一键启动：streamlit run code/app.py",
-                font_size=11.5, color=RGBColor(0x94, 0xA3, 0xB8), align=PP_ALIGN.CENTER, line_spacing=1.35)
+    add_textbox(sl, 0.95, 5.35, 11.4, 0.65, "感谢各位老师，欢迎提问与指正", font_size=24, bold=True, color=C_WHITE, align=PP_ALIGN.CENTER)
+    for j,(text,url) in enumerate([("项目代码与结果",PROJECT),("系统演示视频",VIDEO)]):
+        link=add_textbox(sl,1,6.13+j*.39,11.33,.36,f"{text}    {url}",font_size=10.8,
+                         color=RGBColor(0xC9,0xDE,0xF2),align=PP_ALIGN.CENTER)
+        link.click_action.hyperlink.address=url
+
+    from talk import write_talk
+    write_talk(prs, BASE_DIR)
 
     out_path = PPT_DIR / "答辩PPT_北京空气质量时空混合建模与气象归一化归因预警系统.pptx"
     prs.save(str(out_path))

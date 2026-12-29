@@ -2,6 +2,15 @@
 
 以北京 12 个监测站 2013 年 3 月至 2017 年 2 月的小时观测为基础，研究 PM₂.₅ 的同日估计、历史气象归一化和次日预报。交互页面用于课堂分析。模型没有验证在当前环境、未观测站点或实际预警业务中的适用性。
 
+**第 15 组**　[项目代码与结果](https://github.com/pyz2190/beijing-air-quality-modeling/tree/fix/air-quality-validation) · [字幕视频（2 分 12 秒）](https://github.com/pyz2190/beijing-air-quality-modeling/blob/fix/air-quality-validation/video/demo.mp4) · [四人答辩讲稿](ppt/四人答辩讲稿.md)
+
+| 成员 | 学号 | 责任领域 | 复核入口 |
+|---|---|---|---|
+| 彭奕尊 | 2453417 | 项目统筹与数据质量 | [日表聚合](code/01_data_prep.py) · [时间切分](code/protocol.py) |
+| 徐佳咏 | 2450313 | 同日建模与气象分析 | [回归比较](code/03_regression_models.py) · [归一化](code/normalisation.py) |
+| 刘梓涵 | 2454156 | 次日预测与分类检验 | [预报与校准](code/forecast.py) · [分类及联合检验](code/04_classification_models.py) |
+| 唐独彪 | 2456179 | 原型与成果展示 | [交互页面](code/app.py) · [图表](outputs/figures/) · [演示录制](code/08_record_demo.py) |
+
 ## 如何读结果
 
 观测年从 3 月 1 日起算。末年按**目标日**留出 2016-03-01 至 2017-02-28。标签至少有 20 小时有效 PM₂.₅，缺测数据的插补值只作输入。四档使用 35、75、150 µg/m³ 三个右闭断点，仅描述单一污染物。各站等权，监测网络均值没有按人口加权。
@@ -18,12 +27,16 @@
 | 浓度四档 | 联合 Wald 226.43，自由度 32 | 多重校正后 4/16 项有斜率差异 |
 | 全年气候基准 | GAM 年斜率 -5.40 µg/m³ | 固定设计、30 日分块重拟合的 95% 经验区间 [-8.61, -3.01] |
 
+普通 Logistic 的 AP 为 0.6305，Brier 分数为 0.0675，GAM-Logit 对应为 0.6011 和 0.0685。前者在这两项上表现更好。ROC-AUC 差值区间包含 0，无法据此判定扩展模型整体更优。
+
+时间样条取 8、10、12 个基函数时，年斜率依次为 -4.38、-5.40、-4.69 µg/m³。不同设定下的[剩余季节波动与年度分解](outputs/metrics/gam_basis_sensitivity.csv)有明显差异。
+
 末年**同比**观测变化为 +5.244 µg/m³，分为同月标准天气下预测变化 +0.944、模型天气项 +2.987 和未解释残差 +1.313 µg/m³。
 <!-- metrics:end -->
 
 - 同日 GAM 使用当日实测气象，前 3 年内做两折扩窗验证。正则化模型在每折内拟合特征变换。混合模型的条件 ICC 描述站点截距方差占比，其他方差来源未被识别。部分方差分量估计接近边界。
 - 历史分析单独使用四年数据。GAM 对全期经验气象分布积分，分别以全年和同月天气为基准。趋势只对应全年基准，年度分解使用同月基准。标准天气下的变化仍会受到遗漏变量、平滑设定、季节与缺测结构影响，不能据此识别排放政策的净效应。参见[气象校正方法评估](https://doi.org/10.5194/acp-22-10551-2022)。
-- 次日浓度模型由第一年拟合、第二年比较 MAE，选定后用前两年重拟合，再用第三年的样本外误差校准。沙盘的均值、区间和四档概率共用一个经验分布。自定义情景保留历史基准的滞后量与其他污染物，不能用历史覆盖率保证单个情景。
+- 次日浓度模型以第一年为初始训练集，在第二年[逐季扩窗验证](outputs/metrics/forecast_rolling_cv.csv)，按验证样本加权 MAE 选择模型。用前两年重拟合，再用第三年的样本外误差校准。沙盘的均值、区间和四档概率共用一个经验分布。自定义情景保留历史基准的滞后量与其他污染物，不能用历史覆盖率保证单个情景。
 - 二分类页单独使用 GAM-Logit 原始概率。假设每个站点日的漏报损失为 r、误报损失为 1，理论阈值为 1/(1+r)。总损失为 r × 漏报数 + 误报数。代价降幅取决于假设，不能换算为真实社会成本。CSV 中 PR_AUC 字段按平均精确率 AP 计算。
 - 有序和普通多项 Logistic 使用相同的 16 项变量，均不加惩罚。平行线诊断对三个累积二元 Logit 的两组相邻斜率差做联合 Wald 检验，保留跨阈值协方差。得分按日汇总并使用 7 日 Bartlett HAC，逐变量结果作 Bonferroni 校正。
 
@@ -52,14 +65,28 @@ python -m venv .venv
 .venv/Scripts/python.exe -m unittest discover -s tests -v
 ```
 
-完整重建会覆盖相应生成物。首次运行下载 [UCI 原包](https://archive.ics.uci.edu/static/public/501/beijing+multi+site+air+quality+data.zip)，也可预置于 `raw_cache/uci_beijing.zip`。绘图需中文字体，例如微软雅黑或 Noto Sans CJK SC。PDF 导出需要 LibreOffice，可将环境变量 `SOFFICE` 指向程序路径。导出失败将停止发布。不同平台的字体、分页和浮点数末位可能有差异。
+完整重建会覆盖相应生成物。默认直接读取随包的 `data/hourly.tar.xz`，无需联网下载数据。仅当小时表归档和缓存均缺失时才下载 [UCI 原包](https://archive.ics.uci.edu/static/public/501/beijing+multi+site+air+quality+data.zip)，也可预置于 `raw_cache/uci_beijing.zip`。绘图需中文字体，例如微软雅黑或 Noto Sans CJK SC。PDF 导出需要 LibreOffice，可将环境变量 `SOFFICE` 指向程序路径。导出失败将停止发布。不同平台的字体、分页和浮点数末位可能有差异。
+
+## 演示与复核
+
+在“次日预警与代价决策”中把漏报代价从 5 调至 6，观察漏报与误报的变化。再打开“极端气象交互推演沙盘”，选择冬季静稳预设，展开数据来源，对照实测值与预警判定。四种情景按输入条件取第一条有效历史记录，结果见[逐例回放](outputs/metrics/scenario_replay.csv)。
+
+离线播放 `video/demo.mp4` 即可，画面含中文字幕，另附 [SRT](video/demo.srt)。发布命令会检查并打包已有视频。若需更新录屏，请先在端口 8501 启动原型，再在单独的录制环境中运行以下命令。
+
+```powershell
+python -m venv .videoenv
+.videoenv/Scripts/python.exe -m pip install -r requirements-video.txt
+.videoenv/Scripts/python.exe code/08_record_demo.py
+```
+
+默认使用 Windows 的 Chrome 与微软雅黑。可通过 `DEMO_CHROME`、`DEMO_FONT`、`DEMO_PORT` 指定浏览器文件、中文字体文件和本机端口。更新后请检查界面与字幕。
 
 ## 结果入口
 
 | 路径 | 内容 |
 |---|---|
-| [数据说明](data/README_DATA.md) | 原始日表、建模面板、站点元数据、标签和时间对齐 |
-| [代码](code/) | 01 至 07、交互页面、时间协议、气象归一化和次日分布 |
+| [数据说明](data/README_DATA.md) | 小时观测、原始日表、建模面板、站点元数据、标签和时间对齐 |
+| [代码](code/) | 01 至 08、交互页面、时间协议、气象归一化和次日分布 |
 | [模型与统计汇总](outputs/metrics/) | 严格 JSON、模型比较、区间和斜率敏感性 |
 | [逐条浓度预测](outputs/metrics/forecast_holdout.csv) | 日期、目标日、观测、预测均值、区间和覆盖指示 |
 | [逐条二分类概率](outputs/metrics/warning_holdout.csv) | 按阈值重算四格表和代价 |
