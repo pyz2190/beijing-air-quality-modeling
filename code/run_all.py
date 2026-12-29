@@ -22,7 +22,7 @@ def main():
     for script in STEPS:
         run(str(Path("code")/script))
     update_readme()
-    run("-m","unittest","discover","-s","tests","-v")
+    run("-m","unittest","discover","-s","code/tests","-v")
     if args.release:
         run("code/06_build_report.py")
         run("code/07_build_ppt.py")

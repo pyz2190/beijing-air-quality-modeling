@@ -2,8 +2,6 @@
 """
 app.py
 《北京空气质量分析与次日预警》交互式原型系统（Streamlit）
-设计灵感融合：IQAir AirVisual（功能性 AQI 色彩语义与预报风险卡）、AQICN（站点空间排行榜与地图主视图）、
-OpenAQ / Copernicus CAMS（开放科学透明度与克制精准的观测台排版）。
 运行方式：streamlit run code/app.py
 """
 
@@ -98,7 +96,6 @@ def aqi_meta(pm25: float):
 
 
 def inject_design_system():
-    """注入大气观测台风格设计系统 CSS（克制边界、等宽数字、统一组件质感、无左竖条装饰）。"""
     st.markdown(
         """
         <style>
@@ -316,7 +313,6 @@ def inject_design_system():
             line-height: 1.5;
         }
 
-        /* 站点实时排行行（AQICN 风格视觉化排名，替代平庸纯表格） */
         .rank-card {
             background: var(--bg-surface);
             border: 1px solid var(--border-subtle);
@@ -391,7 +387,6 @@ def inject_design_system():
             flex-shrink: 0;
         }
 
-        /* IQAir 风格情景推演风险总览卡 */
         .forecast-hero {
             border-radius: 14px;
             border: 1px solid;
@@ -498,7 +493,6 @@ def inject_design_system():
 
 
 def style_plotly(fig, height=390, title=None):
-    """为所有 Plotly 图表施加统一的观测台纯净风格。"""
     fig.update_layout(
         template="plotly_white",
         paper_bgcolor="#FFFFFF",
@@ -564,6 +558,10 @@ def load_data_and_metrics():
         s4 = json.load(f)
 
     tables = {
+        "raw": pd.read_csv(DATA_DIR/"beijing_daily_panel_raw.csv.xz", parse_dates=["date"],
+                           usecols=["date","station","PM25"]).rename(columns={"PM25":"raw_pm25"}),
+        "folds": pd.read_csv(METRICS_DIR/"forecast_rolling_cv.csv"),
+        "binary_or": pd.read_csv(METRICS_DIR/"binary_logit_odds_ratios.csv"),
         "station_stats": pd.read_csv(METRICS_DIR / "station_descriptive_stats.csv"),
         "reg_comp": pd.read_csv(METRICS_DIR / "regression_model_comparison.csv"),
         "rolling_cv": pd.read_csv(METRICS_DIR / "regression_rolling_cv.csv"),
@@ -612,7 +610,6 @@ def render_topbar():
 
 
 def render_station_leaderboard(map_df):
-    """AQICN 风格视觉化 12 站点排名榜（含比例条、PM2.5 均值与 LMM 偏离徽章）。"""
     df_sorted = map_df.sort_values("pm25_mean", ascending=False).reset_index(drop=True)
     max_pm = float(df_sorted["pm25_mean"].max())
     rows_html = []
@@ -640,6 +637,60 @@ def render_station_leaderboard(map_df):
     )
 
 
+def render_cleaning(df, raw, prep, reg):
+    """按站点和日期配对日表，分开显示模型输入与评分标签。"""
+    counts = prep["outlier_summary"]
+    win = reg["winsor995_sensitivity"]
+    bands = ["不足 6 小时", "6 至 19 小时", "至少 20 小时"]
+    frame = df.merge(raw, on=["station","date"], validate="one_to_one")
+    frame["观测时长"] = pd.cut(frame.PM25_valid_hrs, [-1,5,19,24], labels=bands)
+    sizes = frame["观测时长"].value_counts()
+    left,right = st.columns([.92,1.4],gap="large")
+    with left:
+        st.markdown("**日均浓度的使用规则**")
+        st.dataframe(pd.DataFrame({"观测时长":bands, "站点日":[int(sizes[k]) for k in bands],
+                      "输入":["插补","实测","实测"], "作标签":["否","否","是"]}),
+                      hide_index=True, width="stretch")
+        st.caption("不足 6 小时先取同日同区中位数，再取同日全市中位数，最后沿用本站此前最多 5 日的记录。")
+    with right:
+        picked = st.segmented_control("按有效小时查看原始记录与模型输入",bands,
+                                      default=bands[0],key="hours_band") or bands[0]
+        subset = frame.loc[frame["观测时长"] == picked]
+        shown = subset[["date","station_cn","PM25_valid_hrs","raw_pm25","PM25"]].copy()
+        shown["date"] = shown.date.dt.strftime("%Y-%m-%d")
+        shown["raw_pm25"] = shown.raw_pm25.map(lambda x: "缺测" if pd.isna(x) else f"{x:.2f}")
+        shown.columns = ["日期","站点","小时数","原始均值","模型输入"]
+        st.dataframe(shown, hide_index=True, height=210,width="stretch")
+        st.caption("浓度单位为 μg/m³。原始均值标为缺测，表示当天没有有效小时值。")
+    st.markdown(f"**高值处理**　四分位距法的上界为 {counts['IQR_upper_fence']:.2f} μg/m³，"
+                f"共有 {counts['count_above_IQR_fence']} 个有效站点日超过上界。保留这些观测，"
+                f"另用训练期 99.5% 分位数 {win['training_cutoff']:.2f} μg/m³ 缩尾，"
+                f"同日 GAM 的时间系数相对变化 {win['diff_pct']:.2f}%。")
+
+
+def show_forecast_selection(folds, reg):
+    models = pd.DataFrame(reg["task_r2_nextday_forecast"])
+    winner = models[models.selected].iloc[0]
+    baseline = models[models.model == "OLS"].iloc[0]
+    naive = reg["forecast_interval"]["persistence_mae"]
+    st.markdown(f"**次日浓度预报**　第二年逐季扩窗，按各季样本数加权的 MAE 选择 {winner.model}。"
+                f"第三年校准预测误差，第四年统一评分。误差单位均为 μg/m³。")
+    col_a,col_b = st.columns([1.05,1])
+    with col_a:
+        table = folds.pivot(index="model",columns="valid_from",values="MAE")
+        table.columns = [date[:7] for date in table.columns]
+        st.caption("四个验证季度的 MAE，列名为季度起始月")
+        st.dataframe(table.rename_axis("候选模型").round(2),width="stretch")
+    with col_b:
+        st.caption("各类模型在留出年的表现")
+        models = models.drop(columns="selected")
+        models.columns = ["模型","验证 MAE","R²","RMSE","MAE"]
+        st.dataframe(models,hide_index=True,width="stretch")
+        st.markdown(f"直接沿用当天浓度的 MAE 为 **{naive:.2f}**。普通最小二乘为 **{baseline.MAE_orig:.2f}**，"
+                    f"岭回归为 **{reg['task_r2_nextday_forecast'][1]['MAE_orig']:.2f}**。"
+                    "两种线性模型在留出年的误差接近。")
+
+
 def main():
     inject_design_system()
     df, meta, s1, s2, s3, s4, tables = load_data_and_metrics()
@@ -647,10 +698,10 @@ def main():
 
     NAV_ITEMS = [
         "空间总览与 GIS 监测网",
-        "数据诊断与假设检验台",
+        "数据清洗与模型诊断",
         "气象归一化与年度变化",
         "次日预警与代价决策",
-        "极端气象交互推演沙盘",
+        "历史回放与情景模拟",
     ]
 
     with st.sidebar:
@@ -688,7 +739,6 @@ def main():
         )
 
     # ==========================================================
-    # 视图 1：空间总览与 GIS 监测网（Map-First + AQICN 站点榜）
     # ==========================================================
     if page == NAV_ITEMS[0]:
         tr_gam = s3["meteorological_normalisation_trends"]["gam_normalised"]
@@ -859,11 +909,10 @@ def main():
             render_station_leaderboard(map_df)
 
     # ==========================================================
-    # 视图 2：数据诊断与假设检验台（OpenAQ 透明科学风格）
     # ==========================================================
     elif page == NAV_ITEMS[1]:
         render_metric_strip([
-            ("对数变换前后偏度", f"{s1['outlier_summary']['skewness_raw_PM25']:.2f} → {s1['outlier_summary']['skewness_log1p_PM25']:.2f}", "保留真实重霾日 + Smearing 纠偏", "厚尾校正", "#FFF7ED", "#C2410C"),
+            ("对数变换前后偏度", f"{s1['outlier_summary']['skewness_raw_PM25']:.2f} → {s1['outlier_summary']['skewness_log1p_PM25']:.2f}", "保留高浓度观测，取 ln(1+浓度)", "分布", "#FFF7ED", "#C2410C"),
             ("OLS 残差 Durbin-Watson", f"{s3['ols_diagnostics']['Durbin_Watson_mean_station']:.3f}", f"LMM + AR(1) 变换后为 {s3['lmm_diagnostics']['AR1_post_DW']:.3f}", "站内均值", "#FEF2F2", "#B91C1C"),
             ("站内残差 Lag-1 ACF", f"{s3['ols_diagnostics']['Residual_ACF1_mean_station']:.3f}", "仅对相邻日配对计算", "OLS", "#FEF2F2", "#B91C1C"),
             ("主回归最大 VIF", f"{max(s2['vif_with_dewp'].values()):.1f} → {max(s2['vif_selected'].values()):.2f}", "剔除与温湿共线的露点 DEWP", "仍有共线性", "#ECFDF5", "#15803D"),
@@ -871,11 +920,16 @@ def main():
 
         render_section_heading(
             "activity",
-            "经典统计假设违背诊断工作台",
-            "比较分布偏度、主 OLS 设计的共线性与站内残差相关。不同模型按同一留出年评估。",
+            "数据质量与模型诊断",
+            "从原始日均值到次日预报，比较观测时长、异常高值和变量选择对结果的影响。",
         )
 
-        tab1, tab2, tab3 = st.tabs(["站点时序与季节波动", "VIF 共线性与相关矩阵", "AR(1) 误差校正与标准误对比"])
+        clean_tab, tab1, tab2, tab3, model_tab = st.tabs([
+            "清洗前后", "站点时序与季节波动", "VIF 共线性与相关矩阵", "AR(1) 校正", "次日选模"])
+        with clean_tab:
+            render_cleaning(df, tables["raw"], s1, s3)
+        with model_tab:
+            show_forecast_selection(tables["folds"], s3)
         with tab1:
             sel_st = st.multiselect(
                 "选择对比监测站点",
@@ -937,7 +991,6 @@ def main():
             st.dataframe(ar1_disp, width="stretch", height=390)
 
     # ==========================================================
-    # 视图 3：气象归一化与年度变化（Copernicus CAMS 观测风格）
     # ==========================================================
     elif page == NAV_ITEMS[2]:
         norm_df = tables["norm_monthly"]
@@ -1003,7 +1056,7 @@ def main():
         with c2:
             reg_disp = tables["reg_comp"].copy()
             reg_disp.columns = ["模型", "层级", "R²(log)", "RMSE(log)", "MAE(log)", "R²(原空间)", "RMSE", "MAE", "AIC"]
-            st.markdown('<div style="font-size:0.92rem;font-weight:700;color:#0F172A;margin-bottom:0.45rem;">三层回归模型独立跨年测试集对照（2016.03–2017.02）</div>', unsafe_allow_html=True)
+            st.markdown('<div style="font-size:0.92rem;font-weight:700;color:#0F172A;margin-bottom:0.45rem;">同日回归模型对比（2016.03–2017.02）</div>', unsafe_allow_html=True)
             st.dataframe(reg_disp[["模型", "层级", "R²(原空间)", "RMSE", "MAE", "AIC"]], width="stretch", height=325)
 
         render_section_heading(
@@ -1050,8 +1103,8 @@ def main():
     elif page == NAV_ITEMS[3]:
         render_section_heading(
             "shield",
-            "次日空气质量分类预警与非对称代价敏感阈值优化",
-            "按目标日回测次日 PM2.5 是否超过 150 μg/m³。代价按站点日计，使用模型原始概率，假设比值仅供情景分析。",
+            "漏报和误报如何取舍？",
+            "用 GAM-Logit 估计次日 PM2.5 超过 150 μg/m³ 的概率。代价按站点日计，复核量按日期汇总。",
         )
 
         t1, t2 = st.tabs(["重污染二分类预警与代价决策", "四档浓度与联合 Wald 检验"])
@@ -1072,6 +1125,10 @@ def main():
                 ("加权代价降幅", f"{cost_row.cost_reduction_pct:.1f}%", f"平均损失 {cost_row.default_05_cost:.3f} → {cost_row.opt_cost:.3f}", "站点日", "#FFF7ED", "#C2410C"),
             ])
 
+            reference = cost_tbl.iloc[0]
+            st.markdown(f"**值班复核量**　{cost_row.target_days:.0f} 个有记录的目标日中，至少一站报警的天数从阈值 0.5 时的 "
+                        f"{reference.alert_days:.0f} 天变为 **{cost_row.alert_days:.0f} 天**，其中至少六站同时报警 "
+                        f"{cost_row.six_station_days:.0f} 天。需复核 {cost_row.TP+cost_row.FP:.0f} 条站点预警。")
             cc1, cc2 = st.columns(2, gap="medium")
             with cc1:
                 fig_roc = go.Figure()
@@ -1100,6 +1157,10 @@ def main():
 
             st.caption(f"重污染占比 {s4['test_heavy_rate_pct']:.2f}%。普通 Logistic 的平均精确率更高，Brier 更低。两者的 AUC 差值区间跨零。")
             st.dataframe(tables["bin_comp"].rename(columns={"PR_AUC":"AP"}), width="stretch")
+            item = tables["binary_or"].set_index("feature").loc["log_PM25"]
+            st.markdown(f"**浓度与风险**　另用 16 项变量拟合二元 Logistic。在其余变量固定时，当天 ln(1+PM2.5) "
+                        f"升高一个训练标准差，次日重污染的优势比为 {item.OR_per_SD:.2f}，"
+                        f"95% 区间为 [{item.OR_ci_low:.2f}, {item.OR_ci_high:.2f}]。优势指 p/(1−p)。")
 
         with t2:
             wald = s4["parallel_wald"]
@@ -1137,15 +1198,14 @@ def main():
                 st.caption("LDA 的准确率与宏 F1 较高，多项 Logistic 的宏 AUC 较高、RPS 较低。有序与普通多项模型共用 16 项输入。")
 
     # ==========================================================
-    # 视图 5：极端气象交互推演沙盘（IQAir 预报卡 + Windy 控制台风格）
     # ==========================================================
     else:
         render_section_heading("sliders","历史观测回放与气象情景模拟",
-            "选择真实站点日作基准。调整输入只用于课堂情景分析。四档概率、浓度和分位数来自同一预报分布。")
+            "选择真实站点日作基准。可调整当天的风速、湿度和污染物浓度。四档概率、浓度和分位数来自同一预报分布。")
         reg_art, X_reg_design = load_inference_engines()
         ranges = s3["forecast_interval"]["coverage_by_group"]
         render_science_note(f"次日浓度模型为 {reg_art['forecast_name']}。第 10–90 分位区间在留出年覆盖 {ranges['all']['coverage']:.1%}，"
-            f"实际重污染日仅覆盖 {ranges['above150']['coverage']:.1%}。模拟结果不用于发布预警或作健康判断。",warn=True)
+            f"实际重污染日仅覆盖 {ranges['above150']['coverage']:.1%}。此处回放 2016 至 2017 年的站点记录。",warn=True)
         available,options = scenario_pool(df,reg_art["forecast_features"])
         preset_name = st.segmented_control("历史情景",list(options),default=list(options)[0]) or list(options)[0]
         base = available[options[preset_name]]
@@ -1209,7 +1269,6 @@ def main():
 
 
         with col_out:
-            # IQAir 风格英雄级预报风险卡
             adv_html = "".join(f'<div class="advisory-item"><strong>{t}</strong>{d}</div>' for t, d in adv)
             st.markdown(
                 f"""

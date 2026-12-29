@@ -1,12 +1,13 @@
 # -*- coding: utf-8 -*-
 """
 07_build_ppt.py
-自动生成 16 页 16:9 学术级中文答辩 PPTX（适配 10 分钟汇报 + 5 分钟问答）
+课程答辩演示文稿与逐页讲稿。
 所有关键统计数值与图表动态读取自 outputs/metrics/ 与 outputs/figures/。
 """
 
 import json
-from team import TEAM, GROUP, PROJECT, VIDEO
+from math import expm1
+from team import TEAM, GROUP, PROJECT, VIDEO, set_properties, wind_examples
 from pathlib import Path
 from PIL import Image
 import pandas as pd
@@ -233,6 +234,7 @@ def build_ppt():
     beta = pd.read_csv(METRICS_DIR/"lmm_ar1_coef_comparison.csv").set_index("feature").loc["time_year","beta_lmm_ar1"]
 
     prs = Presentation()
+    set_properties(prs,"答辩演示文稿")
     prs.slide_width = Inches(13.333)
     prs.slide_height = Inches(7.5)
     blank = prs.slide_layouts[6]
@@ -278,14 +280,14 @@ def build_ppt():
         add_header(slide, section, title, number)
         return slide
 
-    sl = page("01  研究问题", "同日估计、历史趋势和次日预测分别回答什么问题？", 2)
+    sl = page("01  研究问题", "北京的重污染能否提前一天识别？", 2)
     intro = [
         ("同日浓度估计", f"R² = {gam_r2_orig:.4f}", "末年实测气象条件下的 GAM",
-         "天气与站点差异", [("输入  ","当天气温、湿度、气压、风场、日历与站点。"),("方法  ","比较线性模型、样条模型、混合模型及树模型。"),("解释  ","同日气象观测在预报未来时尚不可知。")]),
+         "天气与站点差异", [("输入  ","当天气温、湿度、气压、风场、日历与站点。"),("方法  ","比较线性模型、样条模型、混合模型及树模型。"),("解释  ","用于比较相同天气下各站浓度。")]),
         ("历史归一化", f"{tr_gam['slope']:+.2f} μg/m³/年", "固定全年气候后的 GAM 月趋势",
-         "气象条件与年际变化", [("输入  ","四年观测资料，仅用于历史回顾。"),("方法  ","用相同天气分布重算各期浓度，分列模型残差。"),("解释  ","未观测变化也会影响趋势，不能推算减排量。")]),
+         "气象条件与年际变化", [("输入  ","四年观测资料，仅用于历史回顾。"),("方法  ","用相同天气分布重算各期浓度，分列模型残差。"),("解释  ","比较天气变化与其他因素的影响。")]),
         ("次日重污染识别", f"AUC = {gam_auc:.4f}", "末年 GAM-Logit 的区分度",
-         "次日风险与决策阈值", [("输入  ","预报当天和此前的污染与气象观测。"),("方法  ","按目标日期划分训练集和留出年。"),("解释  ","分别评估区分度、校准与阈值下的代价。")])]
+         "次日风险与决策阈值", [("输入  ","预报当天和此前的污染与气象观测。"),("方法  ","按目标日期划分训练集和留出年。"),("解释  ","值班人员要复核多少条预警？")])]
     for i,(lab,val,sub,head,lines) in enumerate(intro):
         x = .55+i*4.12
         color = [C_BLUE,C_TEAL,C_CORAL][i]
@@ -294,7 +296,7 @@ def build_ppt():
 
     sl = page("02  数据与时间", "训练、校准和评分各用哪些年份？", 3)
     for i,(label,val,sub) in enumerate([
-        ("UCI 原始记录",f"{s1['total_hourly_rows']:,}","12 站，每小时一条"),
+        ("UCI 北京空气质量数据",f"{s1['total_hourly_rows']:,}","12 个监测站与邻近气象站匹配"),
         ("日均面板",f"{s1['total_daily_rows']:,}","按站点和日历日期汇总"),
         ("有效日均观测",f"{s1['valid_target_days']:,}","至少 20 小时且未插补"),
         ("次日留出集",f"{s4['test_n']:,}","按目标日计的站点日数")]):
@@ -305,7 +307,7 @@ def build_ppt():
          ["次日分类","训练","训练","训练","独立评分"],
          ["历史归一化","全期拟合","全期拟合","全期拟合","全期拟合"]],1,13)
     add_bottom_strip(sl,[("输入和目标分开处理",f"不足 6 小时的 {s1['low_valid_hours_replaced']} 个站点日包含全天缺测的 {s1['daily_missing_before']['PM25']['count']} 个。插补只用于输入。",C_TEAL),
-        ("跨年边界",f"末年首个目标日为 {s4['test_first_target']}，前一天的观测用于预测该日。",C_BLUE)],top=5.94,height=.9)
+        ("异常高值",f"保留四分位距法识别的 {s1['outlier_summary']['count_above_IQR_fence']} 个高值。缩尾后同日 GAM 时间系数变化 {s3['winsor995_sensitivity']['diff_pct']:.2f}%。",C_BLUE)],top=5.94,height=.9)
 
     def chart(n,section,title,first,second):
         slide = page(section,title,n+3)
@@ -337,13 +339,14 @@ def build_ppt():
           ("多阶检查","缺测日期保留间隔。只看一阶相关不足以判断残差是否为白噪声。"))
     chart(4,"04  同日估计","GAM 在留出年的同日浓度估计误差较低",
           ("浓度尺度",f"GAM 的 R² 为 {gam_r2_orig:.4f}，MAE 为 {gam_mae_orig:.2f} μg/m³，输入含当天气象。"),
-          ("训练期验证","前三年内两折扩窗，留出年不参与调参。"))
-    chart(5,"04  同日估计","样条曲线展示非线性气象关联",
+          ("与普通最小二乘比较",f"扩窗验证在前三年完成。留出年 GAM 的 MAE 比 OLS 低 {s3['task_r1_attribution_models'][0]['MAE_orig']-gam_mae_orig:.2f} μg/m³。"))
+    north,south = wind_examples(s3)
+    chart(5,"04  同日估计","偏南风一侧的拟合浓度较高",
           ("湿度与气温","在给定参考条件下读取曲线。相关性不能确立化学反应阈值。"),
-          ("风场","二维风矢量与标量风速共同影响模型估计。"))
+          ("东西风分量接近零",f"南北分量约为 −1 和 +1 m/s 时，拟合值分别为 {north[2]:.2f} 和 {south[2]:.2f} μg/m³。"))
     chart(6,"04  同日估计","控制气象和日历特征后，站点仍有差异",
           ("相对偏离",f"东四 {stations['东四']:+.2f}%，万寿西宫 {stations['万寿西宫']:+.2f}%，定陵 {stations['定陵']:+.2f}%。"),
-          ("方差与时间项",f"条件 ICC 为 {diag['conditional_ICC']:.2%}。AR(1) 校正后，对数响应的时间系数为 {beta:+.4f}/年。"))
+          ("校正后的时间系数",f"β = {beta:+.4f}/年。其他条件相同时，1+PM2.5 的条件几何均值每年变化 {expm1(beta):+.2%}。"))
     chart(7,"05  历史趋势","末年浓度回升包含天气变化和未解释残差",
           ("全年气候基准",f"GAM 月趋势 {tr_gam['slope']:+.2f} μg/m³/年。残余季节波动对样条设定敏感。"),
           ("同月气候基准下的末年同比（μg/m³）",f"观测 {year.pm25_obs_yoy:+.2f}，标准天气预测 {year.pm25_gam_seasonal_norm_yoy:+.2f}，天气项 {year.weather_yoy:+.2f}，残差 {year.unexplained_yoy:+.2f}。"))
@@ -356,10 +359,10 @@ def build_ppt():
           ("LDA 擅长识别类别，多项模型的概率评分更好",f"LDA 宏 F1 为 {ord_comp.iloc[0].Macro_F1:.3f}，普通多项为 {ord_comp.iloc[3].Macro_F1:.3f}。后者 RPS 较低，宏 AUC 较高。"))
     chart(10,"06  次日分类","降低阈值减少漏报，同时增加误报",
           ("漏报代价为误报的 5 倍",f"阈值从 0.5 调至 1/6，召回率 {r5.default_05_recall:.2%} → {r5.opt_recall:.2%}，精确率降至 {r5.opt_precision:.2%}。"),
-          ("站点日假设损失",f"漏报 {r5.FN:.0f} 次、误报 {r5.FP:.0f} 次。加权代价降幅 {r5.cost_reduction_pct:.2f}%，取决于给定代价比。"))
+          ("值班复核量",f"加权代价下降 {r5.cost_reduction_pct:.2f}%。至少一站报警的天数由 {cost_df.iloc[0].alert_days:.0f} 天增至 {r5.alert_days:.0f} 天，共 {r5.TP+r5.FP:.0f} 条预警。"))
     sl = page("07  次日预报","重污染日的预测区间覆盖率偏低",14)
     for i,(label,val,sub) in enumerate([
-        (interval["model"],f"{selected['MAE_orig']:.2f} μg/m³","次日留出年 MAE"),
+        (interval["model"],f"{selected['MAE_orig']:.2f} μg/m³",f"留出年 MAE，OLS 为 {s3['task_r2_nextday_forecast'][0]['MAE_orig']:.2f} μg/m³"),
         ("留出年全部站点日",f"{coverage['all']['coverage']:.2%}","第 10 至 90 百分位区间的实测覆盖率"),
         ("实际超过 150 μg/m³",f"{coverage['above150']['coverage']:.2%}","按实测值分组，仅作事后诊断")]):
         add_kpi_card(sl,.55+i*4.13,1.14,3.95,1.24,label,val,sub,[C_BLUE,C_TEAL,C_CORAL][i])
@@ -371,17 +374,17 @@ def build_ppt():
     add_textbox(sl,7.03,5.75,5.7,.99,
         f"{station_cn}  ·  {case.target_date} 回放\n次日实测 {case.PM25_next:.2f} μg/m³，按 r=5 触发一次误报。",
         font_size=12.4,bold=True,color=C_BLUE)
-    sl = page("08  分工与复核",GROUP+"的任务分工与成果核验",15)
+    sl = page("08  团队合作",GROUP+"的分工与项目进度",15)
     add_compact_table(sl,.55,1.14,12.23,3.47,["姓名","学号","负责模块","主要任务"],
         [[n,sid,role,task] for n,sid,role,task,_ in TEAM],
         font_size=12.2,col_widths=[1.12,1.37,2.55,7.19])
-    add_textbox(sl,.57,4.96,5.65,.44,"生成式 AI 的使用范围",font_size=16,bold=True,color=C_TEAL)
+    add_textbox(sl,.57,4.96,5.65,.44,"AI 工具使用",font_size=16,bold=True,color=C_TEAL)
     add_textbox(sl,.57,5.53,5.72,1.32,
-        "Codex 辅助修改数据切分与模型代码，生成测试、报告、演示文稿、字幕视频和讲稿。分工按责任领域列示。",
+        "使用 Codex 编写分析程序、原型和测试，整理文献与结果，生成报告、幻灯片、讲稿和视频字幕。",
         font_size=13,color=C_DARK)
-    add_textbox(sl,6.82,4.96,5.8,.44,"可复核的成果",font_size=16,bold=True,color=C_TEAL)
+    add_textbox(sl,6.82,4.96,5.8,.44,"两次版本更新",font_size=16,bold=True,color=C_TEAL)
     add_textbox(sl,6.82,5.53,5.8,1.32,
-        f"按目标日核对 {s4['test_n']:,} 条次日预报。自动测试检查四套历史预设、十档代价和年度分解。逐条预测保存在 outputs/metrics/。",
+        f"12 月 28 日按目标日重划样本，测试集由 4,368 条变为 {s4['test_n']:,} 条。12 月 29 日加入四折扩窗验证和四组历史回放。",
         font_size=13,color=C_DARK)
 
     # Slide 16: 总结与 Q&A
@@ -389,7 +392,7 @@ def build_ppt():
     sl = prs.slides.add_slide(blank)
     set_bg(sl, C_NAVY)
     add_rect(sl, 0, 0, 0.35, 7.5, C_TEAL)
-    add_textbox(sl, 0.95, 1.05, 11.4, 0.65, "主要发现与局限", font_size=30, bold=True, color=C_WHITE)
+    add_textbox(sl, 0.95, 1.05, 11.4, 0.65, "研究结论与下一步工作", font_size=30, bold=True, color=C_WHITE)
     add_rect(sl, 0.95, 1.82, 2.4, 0.06, C_CORAL)
 
     summary_cards = [
@@ -403,7 +406,8 @@ def build_ppt():
         add_textbox(sl, x + 0.22, 2.45, 3.16, 0.38, ct, font_size=14, bold=True, color=col)
         add_textbox(sl, x + 0.22, 2.95, 3.16, 1.65, cb, font_size=11.5, color=C_WHITE, line_spacing=1.38)
 
-    add_textbox(sl, 0.95, 5.35, 11.4, 0.65, "感谢各位老师，欢迎提问与指正", font_size=24, bold=True, color=C_WHITE, align=PP_ALIGN.CENTER)
+    add_textbox(sl,.94,4.98,11.42,.43,"下一步按季节和预报风险校准区间，用新年份检验重污染日覆盖率，并记录实际复核耗时。",font_size=14,color=C_WHITE,align=PP_ALIGN.CENTER)
+    add_textbox(sl, 0.95, 5.44, 11.4, 0.55, "谢谢各位老师，欢迎提问", font_size=21, bold=True, color=C_WHITE, align=PP_ALIGN.CENTER)
     for j,(text,url) in enumerate([("项目代码与结果",PROJECT),("系统演示视频",VIDEO)]):
         link=add_textbox(sl,1,6.13+j*.39,11.33,.36,f"{text}    {url}",font_size=10.8,
                          color=RGBColor(0xC9,0xDE,0xF2),align=PP_ALIGN.CENTER)

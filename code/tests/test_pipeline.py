@@ -10,7 +10,7 @@ import numpy as np
 import pandas as pd
 from sklearn.metrics import roc_auc_score, average_precision_score
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "code"))
 from protocol import CUT, MIN_HOURS, annual_folds, next_day, read_panel, valid_days
 from forecast import distribution
@@ -168,6 +168,9 @@ class Pipeline(unittest.TestCase):
             r = c.cost_ratio_FN_to_FP
             self.assertAlmostEqual(c.bayes_optimal_threshold,1/(1+r))
             pred = p.ge(1/(1+r))
+            totals = pred.groupby(d.target_date).sum()
+            self.assertEqual((c.target_days,c.alert_days,c.six_station_days),
+                             (len(totals),totals.gt(0).sum(),totals.ge(6).sum()))
             self.assertEqual((c.TP,c.FP,c.FN,c.TN),
                 ((pred&y).sum(),(pred&~y).sum(),(~pred&y).sum(),(~pred&~y).sum()))
             self.assertAlmostEqual(c.TP/(c.TP+c.FN),c.opt_recall,places=4)
@@ -185,6 +188,22 @@ class Pipeline(unittest.TestCase):
         self.assertEqual(cm.sum(),self.s4["test_n"])
         row = next(m for m in self.s4["ordinal_models"] if m["model"].startswith("多项 Logistic"))
         self.assertAlmostEqual(np.trace(cm)/cm.sum(),row["Accuracy"],places=4)
+
+    def test_same_sample_baselines(self):
+        comparison = csv("forecast_comparison")
+        actual = csv("forecast_holdout")
+        for key in ("date","station","target_date","PM25_next"):
+            self.assertTrue(actual[key].equals(comparison[key]))
+        self.assertEqual(comparison.columns[5], "OLS")
+        y = comparison.PM25_next
+        self.assertAlmostEqual((comparison.persistence-y).abs().mean(),
+                               self.s3["forecast_interval"]["persistence_mae"],places=2)
+        for row in self.s3["task_r2_nextday_forecast"]:
+            pred = comparison[row["model"]]
+            self.assertAlmostEqual((pred-y).abs().mean(),row["MAE_orig"],places=2)
+            self.assertAlmostEqual(1-((pred-y)**2).sum()/((y-y.mean())**2).sum(),row["R2_orig"],places=4)
+            if row["selected"]:
+                np.testing.assert_allclose(pred,actual.prediction,atol=1e-6)
 
     def test_forecast_holdout(self):
         d = csv("forecast_holdout")
@@ -231,12 +250,24 @@ class StreamlitViews(unittest.TestCase):
         for page in pages[1:]:
             app.sidebar.radio[0].set_value(page).run()
             check()
+            if page==pages[1]:
+                self.assertIn("高值处理",check())
+                self.assertIn("普通最小二乘",check())
+                bands = app.segmented_control(key="hours_band").options
+                source = read_panel(ROOT/"data")
+                masks = (source.PM25_valid_hrs.lt(6), source.PM25_valid_hrs.between(6,19),
+                         source.PM25_valid_hrs.ge(20))
+                for band,mask in zip(bands,masks,strict=True):
+                    app.segmented_control(key="hours_band").set_value(band).run()
+                    check()
+                    shown, = [t.value for t in app.dataframe if "原始均值" in t.value.columns]
+                    np.testing.assert_allclose(shown["模型输入"],source.loc[mask,"PM25"])
             if page==pages[3]:
                 for c in csv("cost_sensitive_thresholds").itertuples():
                     app.slider[0].set_value(float(c.cost_ratio_FN_to_FP)).run()
                     body = check()
                     for value in (f"{c.bayes_optimal_threshold:.3f}",f"{c.opt_precision:.1%}",
-                                  f"{c.opt_recall:.1%}",f"{c.cost_reduction_pct:.1f}%",f"漏报 {c.FN}"):
+                                  f"{c.opt_recall:.1%}",f"{c.cost_reduction_pct:.1f}%",f"漏报 {c.FN}",f"{c.alert_days} 天",f"{c.TP+c.FP} 条站点预警"):
                         self.assertIn(value,body)
         options = app.segmented_control[0].options
         self.assertEqual(len(options),5)

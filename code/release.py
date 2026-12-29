@@ -43,9 +43,13 @@ def metrics_text():
 | 浓度四档 | 联合 Wald {w['wald']:.2f}，自由度 {w['df']} | 多重校正后 {w['n_adjusted']}/{w['features']} 项有斜率差异 |
 | 全年气候基准 | GAM 年斜率 {trend['slope']:+.2f} µg/m³ | 固定设计、30 日分块重拟合的 95% 经验区间 [{lo:+.2f}, {hi:+.2f}] |
 
+以 0.50 为起点，将阈值调至 1/6，至少一站触发预警的天数从 {s4['cost_sensitive_table'][0]['alert_days']} 天增至 {r['alert_days']} 天。共 {r['target_days']} 天有可评估的观测，其中 {r['six_station_days']} 天至少六站同时报警。[按代价比查看复核量](outputs/metrics/cost_sensitive_thresholds.csv)。
+
 普通 Logistic 的 AP 为 {logistic['PR_AUC']:.4f}，Brier 分数为 {logistic['Brier']:.4f}，GAM-Logit 对应为 {cls['PR_AUC']:.4f} 和 {cls['Brier']:.4f}。前者在这两项上表现更好。ROC-AUC 差值区间包含 0，无法据此判定扩展模型整体更优。
 
 时间样条取 {'、'.join(slopes)} 个基函数时，年斜率依次为 {'、'.join(f'{s:+.2f}' for s in slopes.values())} µg/m³。不同设定下的[剩余季节波动与年度分解](outputs/metrics/gam_basis_sensitivity.csv)有明显差异。
+
+次日预报采用同一套输入、四折验证和独立校准期。[逐条比较](outputs/metrics/forecast_comparison.csv)中，直接沿用当日浓度的 MAE 为 {s3['forecast_interval']['persistence_mae']:.2f}，普通最小二乘为 {s3['task_r2_nextday_forecast'][0]['MAE_orig']:.2f}，岭回归为 {s3['task_r2_nextday_forecast'][1]['MAE_orig']:.2f} µg/m³。
 
 末年**同比**观测变化为 {float(last['pm25_obs_yoy']):+.3f} µg/m³，分为同月标准天气下预测变化 {float(last['pm25_gam_seasonal_norm_yoy']):+.3f}、模型天气项 {float(last['weather_yoy']):+.3f} 和未解释残差 {float(last['unexplained_yoy']):+.3f} µg/m³。"""
 
@@ -90,6 +94,7 @@ def verify_materials():
     with (ROOT/"video/demo.mp4").open("rb") as f:
         if f.read(8)[4:] != b"ftyp":
             raise ValueError("缺少可识别的 MP4 视频")
+    keys.extend([f"{source['task_r2_nextday_forecast'][0]['MAE_orig']:.2f}", "AI", "Codex", "4,368"])
     for path in [doc, slides]:
         with ZipFile(path) as z:
             body = " ".join(z.read(k).decode("utf-8") for k in z.namelist()
@@ -105,15 +110,19 @@ def verify_materials():
 
 def package():
     verify_materials()
-    paths = [ROOT/file for file in ["README.md","requirements.txt","LICENSE","AGENT_GUIDE.md",
+    paths = [ROOT/file for file in ["README.md","requirements.txt","LICENSE","项目记录.md",
                                    ".gitignore",".streamlit/config.toml","requirements-video.txt",
                                    "ppt/四人答辩讲稿.md","video/demo.mp4","video/demo.srt","video/replay.png"]]
-    for pattern in ["code/*.py","tests/*.py","data/*.csv","data/*.xz","data/*.md","outputs/figures/fig*.png",
+    for pattern in ["code/*.py","code/tests/*.py","data/*.csv","data/*.xz","data/*.md","outputs/figures/fig*.png",
                     "outputs/models/*.joblib","outputs/metrics/*.csv","outputs/metrics/*.json"]:
         paths.extend(sorted(ROOT.glob(pattern)))
     for pattern in ["report/项目报告*.docx","report/项目报告*.pdf","ppt/答辩PPT*.pptx"]:
         doc, = ROOT.glob(pattern)
         paths.append(doc)
+    if sum(p.stat().st_size for p in paths if p.parent == ROOT/"data") > 10_000_000:
+        raise ValueError("超过数据大小限制")
+    if set((ROOT/"code").rglob("*.py")) - set(paths):
+        raise ValueError("提交包缺少源文件")
     tmp = PACKAGE.with_suffix(".zip.tmp")
     with ZipFile(tmp,"w",compression=ZIP_DEFLATED,compresslevel=6) as archive:
         for path in paths:

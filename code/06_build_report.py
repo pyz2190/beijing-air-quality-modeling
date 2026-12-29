@@ -5,7 +5,8 @@
 """
 
 import json
-from team import TEAM, PROJECT, VIDEO, GROUP
+from math import expm1
+from team import TEAM, PROJECT, VIDEO, GROUP, set_properties, wind_examples
 import subprocess
 from pathlib import Path
 import os
@@ -296,6 +297,7 @@ def build_report():
     ord_or = pd.read_csv(METRICS_DIR / "ordinal_logit_params.csv")
 
     doc = Document()
+    set_properties(doc,"项目报告")
 
     # 页面边距与页眉页脚设置
     sec = doc.sections[0]
@@ -338,11 +340,11 @@ def build_report():
     # 封面元数据表格
     cover_rows = [
         ["项目选题领域", "环境统计与公共治理决策"],
-        ["复现分支", PROJECT],
+        ["项目仓库", PROJECT],
         ["演示视频", VIDEO],
-        ["数据来源与协议", "UCI Beijing Multi-Site Air-Quality Data (2013–2017, 12 站, CC BY 4.0)"],
+        ["数据来源与协议", "UCI Beijing Multi-Site Air Quality (2013–2017, 12 站, CC BY 4.0)"],
         ["核心统计模型", "回归：OLS/Ridge/LASSO → GAM(样条+风场张量积) / LMM+AR(1) / 气象归一化\n分类：Logistic/LDA/QDA → 有序逻辑回归(联合 Wald 检验) / 多项Logit / GAM-Logit / 代价敏感优化"],
-        ["原型展示系统", "《北京空气质量分析与次日预警》（Streamlit + Plotly GIS 交互沙盘）"],
+        ["原型展示系统", "《北京空气质量分析与次日预警》（Streamlit 与 Plotly）"],
         [GROUP + "　组员与学号", "\n".join(f"{name}　{sid}　{role}" for name,sid,role,_,_ in TEAM)],
         ["课程项目", "2026 年《统计分析与建模》"],
     ]
@@ -380,14 +382,15 @@ def build_report():
         add_styled_table(doc,headers,rows,caption,widths,hi)
 
     add_heading_styled(doc,"摘要与研究问题",1)
-    para(f"北京 12 个监测站记录了 2013 年 3 月至 2017 年 2 月的污染物和气象条件。在 {s1['valid_target_days']:,} 个具有有效 PM2.5 日均值的站点日中，我们区分同日浓度估计、历史趋势分析和次日预报。三项任务可用的信息不同，分别报告。")
+    para("监测人员在一天结束时面临一个取舍。怎样提前找出明天可能发生重污染的站点，同时控制误报带来的复核工作量？回看历年记录时，天气差异又能解释多少浓度变化？")
+    para(f"北京 12 个监测站记录了 2013 年 3 月至 2017 年 2 月的污染物和气象条件。我们用 {s1['valid_target_days']:,} 个有效站点日比较同日气象条件，估计历史趋势，并用末年数据检验次日预报。")
     section("同日条件与次日预测")
-    para(f"在 2016 年 3 月至 2017 年 2 月的留出年，同日气象样条模型的 R² 为 {gam_r2_orig:.4f}，平均绝对误差为 {gam_mae_orig:.2f} μg/m³。仅使用预测日及此前数据时，验证期选出的次日浓度模型为 {interval['model']}，平均绝对误差为 {selected['MAE_orig']:.2f} μg/m³。")
+    para(f"在 2016 年 3 月至 2017 年 2 月的留出年，同日气象样条模型的 R² 为 {gam_r2_orig:.4f}，平均绝对误差为 {gam_mae_orig:.2f} μg/m³。只使用目标日前的信息时，验证期选出的次日浓度模型为 {interval['model']}，平均绝对误差为 {selected['MAE_orig']:.2f} μg/m³。")
     para(f"次日 PM2.5 超过 150 μg/m³ 的 GAM-Logit 二分类 ROC-AUC 为 {gam_auc:.4f}。设一次漏报的代价为误报的 5 倍，将阈值从 0.50 降至 1/6，召回率从 {r5.default_05_recall:.1%} 提高到 {r5.opt_recall:.1%}，精确率降至 {r5.opt_precision:.1%}。按站点日计的假设损失下降 {r5.cost_reduction_pct:.2f}%。")
     section("气象归一化与年度变化")
     para(f"在固定全年气候分布下，GAM 归一化月均浓度的 Theil–Sen 斜率为 {tr_gam['slope']:+.2f} μg/m³/年。末年观测浓度同比增加 {year.pm25_obs_yoy:.2f} μg/m³，模型估计的天气差异为 {year.weather_yoy:+.2f} μg/m³。既有气象变量不能覆盖所有影响因素，长期浓度变化也不能直接换算为人为减排量。")
     section("1. 数据来源与分析单位")
-    para("数据取自 UCI Beijing Multi-Site Air-Quality Data [1,9]。污染物来自监测站，气象变量由邻近气象站匹配。一个站点日在分析中占一个观测单位。各站等权汇总得到的是监测网络平均，未按人口或区域面积加权。")
+    para("数据取自 UCI Beijing Multi-Site Air Quality [1,9]。污染物来自监测站，气象变量由邻近气象站匹配。一个站点日在分析中占一个观测单位。每个有效站点日权重相同，缺测较多的站点贡献较少。全网均值描述监测站观测水平，人口暴露还需居民分布等资料。")
     para("依据研究期使用的 GB 3095—2012 表 4 [8]，有效日均浓度至少需要 20 个小时值。本文按 35、75、150 μg/m³ 三个断点构造四档 PM2.5 日均浓度标签，区间右闭。综合 AQI 需要同时考虑多种污染物分指数，本文没有估计综合 AQI。")
 
     title("2. 样本筛选与站点差异")
@@ -398,10 +401,12 @@ def build_report():
     table(["站点","区域","均值","标准差","中位数","P90","超标占比"],
           [[r.station_cn,r.zone_cn,f"{r.pm25_mean:.2f}",f"{r.pm25_sd:.2f}",f"{r.pm25_median:.2f}",f"{r.pm25_p90:.2f}",f"{r.heavy_pct:.2f}%"] for r in st_stats.itertuples()],
           "表 1　有效站点日 PM2.5 分布（μg/m³，超标指超过 150）",[1.02,1.06,.86,.86,.86,.78,.93])
-    figure(1,"站点分布与历月季节周期。供暖季按 11 月 15 日至次年 3 月 15 日近似。",5.96)
+    figure(1,"站点分布与历月季节周期。箱线图省略离群点，供暖季按 11 月 15 日至次年 3 月 15 日近似。",5.88)
 
     title("2.1 共线性与时间相关")
     para(f"供暖季日均浓度为 {s2['regime_tests']['heating_mean']:.2f} μg/m³，非供暖季为 {s2['regime_tests']['non_heating_mean']:.2f} μg/m³。供暖季与天气和季节同步变化，不能据均值差识别供暖的因果效应。逐站比较也受同日共同天气和站内持续性影响。")
+    outliers = s1["outlier_summary"]
+    para(f"以上四分位数加 1.5 倍四分位距为界，{outliers['count_above_IQR_fence']} 个站点日超过 {outliers['IQR_upper_fence']:.2f} μg/m³。高值日正是预警关注的对象，主分析保留这些观测。")
     figure(2,"训练集主回归设计的 VIF 与全期站点日秩相关矩阵")
     para(f"VIF 比较使用相同训练样本、站点固定效应和季节谐波。去掉露点后，最大 VIF 从 {max(s2['vif_with_dewp'].values()):.2f} 降至 {max(s2['vif_selected'].values()):.2f}。气温和年周期余弦项分别为 {s2['vif_selected']['TEMP']:.2f}、{s2['vif_selected']['cos_doy']:.2f}，仍存在共线性，单个系数的方向和幅度需谨慎解释。")
     figure(3,"有效日浓度的偏度、站内残差相关及标准误比较")
@@ -414,12 +419,14 @@ def build_report():
           [[r.model.split(" (")[0],f"{r.R2_log:.4f}",f"{r.R2_orig:.4f}",f"{r.RMSE_orig:.2f}",f"{r.MAE_orig:.2f}",f"{r.AIC:.1f}" if pd.notna(r.AIC) else "—"] for r in reg_comp.itertuples()],
           "表 2　留出年同日估计（RMSE、MAE 单位均为 μg/m³）",[2.15,.85,.95,.78,.74,.9],3)
     figure(4,"同日模型留出年表现与训练期两折扩窗验证")
-    para(f"GAM 原尺度 R² 为 {gam_r2_orig:.4f}，MAE 为 {gam_mae_orig:.2f} μg/m³。这些数值描述同日条件拟合，不能代替次日预报结果。另以训练期 99.5% 分位数 {s3['winsor995_sensitivity']['training_cutoff']:.2f} μg/m³ 为上限做敏感性分析，时间系数相对变化 {s3['winsor995_sensitivity']['diff_pct']:.2f}%。")
+    para(f"同日 GAM 比 OLS 的原尺度 MAE 低 {s3['task_r1_attribution_models'][0]['MAE_orig']-gam_mae_orig:.2f} μg/m³。另以训练期 99.5% 分位数 {s3['winsor995_sensitivity']['training_cutoff']:.2f} μg/m³ 为上限做敏感性分析，时间系数相对变化 {s3['winsor995_sensitivity']['diff_pct']:.2f}%。")
 
     title("3.1 非线性气象关联")
     figure(5,"GAM 的中心化对数响应剖面与二维风场拟合值")
     para("前三个剖面将基准站设为东四，其他输入固定在训练样本的参考值。曲线减去该网格上的平均对数拟合值，零点表示参考水平。阴影为基于模型协方差的点态区间，未包含变量选择及空间相关带来的不确定性。")
     para("相对湿度和气温曲线描述同一参考条件下的模型变化。风速剖面根据训练期风速分组同步调整静风占比和矢量分量，二维图用训练集中风矢量最近的 80 条记录估计平均风速和静风比例，标量风速不低于合成矢量模长，其他项按训练记录平均预测。它们反映多变量联合变化，无法据此确定化学反应阈值或污染物来源。")
+    north,south = wind_examples(s3)
+    para(f"图 5 右下角的曲面显示，偏南风一侧的拟合浓度较高。例如东西分量为 {north[0]:+.3f} m/s 时，南北分量为 {north[1]:+.3f} 和 {south[1]:+.3f} m/s 的网格点分别对应 {north[2]:.2f} 和 {south[2]:.2f} μg/m³，相差 {south[2]-north[2]:.2f} μg/m³。")
     section("3.2 为什么还需要混合模型")
     para("同一个站点反复观测，长期平均水平可能不同。混合模型将站点偏离作为随机截距，另拟合随机时间斜率作探索。由于所有站点可能共同受到区域气象影响，站点随机截距无法完整表示空间相关。")
 
@@ -430,7 +437,7 @@ def build_report():
     table(["协变量","LMM β","标准误","AR(1) β","标准误","标准误比"],
         [[FEAT_CN.get(r.feature,r.feature),f"{r.beta_lmm:+.4f}",f"{r.se_lmm:.4f}",f"{r.beta_lmm_ar1:+.4f}",f"{r.se_lmm_ar1:.4f}",f"{r.se_inflation_ratio:.2f}"] for r in focus.itertuples()],
         "表 3　随机截距模型与按实际日历间隔变换后的模型",[1.84,.94,.87,.94,.87,.9])
-    para(f"AR(1) 相关参数为 {diag['AR1_rho_hat']:.3f}。校正后的时间系数为 {beta.beta_lmm_ar1:+.4f}/年，因变量在对数尺度。温度等连续气象量已标准化，时间以年计。方差分量估计触发近边界提示，模型已收敛，标准误仅作模型内比较，不据普通卡方近似推断随机斜率差异。")
+    para(f"AR(1) 相关参数为 {diag['AR1_rho_hat']:.3f}。固定气象、季节和站点效应，时间每增加一年，ln(1+PM2.5) 的预测值变化 {beta.beta_lmm_ar1:+.4f}，对应 1+PM2.5 的条件几何均值变化 {expm1(beta.beta_lmm_ar1):+.2%}。连续气象量按训练集标准化。模型已收敛，部分方差估计接近零，表中标准误按模型假设计算。")
 
     title("3.4 历史气象归一化与年度分解")
     para("回顾性分析单独使用全部四年有效记录。GAM 在浓度尺度对历史实际气象组合逐一求平均，全年基准同时平均季节项，同月基准只替换相同历月的天气。随机森林对照每月使用同一组 200 条全年联合抽样，并固定该月中点时间 [1,3]。")
@@ -462,19 +469,19 @@ def build_report():
     table(["基函数数","年斜率","历月极差","Δ标准浓度","Δ天气","Δ残差"],rows,
           "表 4b　时间样条敏感性。后三列为末年同比，浓度单位为 μg/m³。",[.94,.81,.99,1.1,.88,.85],1)
     para("对每条全年基准序列减去 Theil–Sen 线性趋势，再将同一历月的四个值求平均，取 12 个历月均值的极差。该指标描述剩余的年内波动，也可能含有其他时间变化。")
-    para(f"时间基函数从 8 个增加到 12 个时，历月极差从 {rows[0][2]} 增至 {rows[-1][2]} μg/m³。不同设定下年斜率均为负，但曲线形状和同比残差对时间平滑敏感。主分析保留原先的 10 个基函数，不能假定已完全消除季节影响。")
+    para(f"时间基函数从 8 个增加到 12 个时，历月极差从 {rows[0][2]} 增至 {rows[-1][2]} μg/m³。不同设定下年斜率均为负，但曲线形状和同比残差对时间平滑敏感。主分析的 10 个基函数仍留下较强的季节波动。")
     section("为什么四年的天气项都为负")
     audit = pd.DataFrame(tr_gam["weather_audit"])
     weighted = (audit.n*audit["covariance"]).sum()/audit.n.sum()
     para("对每个历月，令 B 为站点、日期等非气象项的指数乘以反变换因子，M 为气象项的指数。实际拟合均值加 1 为 E(BM)，标准天气下为 E(B)E(M)。两者之差为经验协方差，按定义无须等于零。")
-    para(f"本次逐月核算后，按有效站点日加权的协方差为 {weighted:+.3f} μg/m³，与全期平均天气项一致。四年天气项均为负仅表示各年拟合值低于各自的同月标准天气预测，不意味着每年天气都比上一年更好。")
+    para(f"逐月协方差按有效站点日加权后为 {weighted:+.3f} μg/m³，与全期平均天气项一致。四年拟合值均低于同月标准天气预测。要判断某一年天气是否有利，还需看相邻两年天气项的差。")
     section("随机森林的样本外反变换偏差")
     rf_check = pd.read_csv(METRICS_DIR/"rf_retransform_holdout.csv")
     table(["反变换方式","校正因子","预测均值","平均偏差","MAE"],
           [[n,f"{r.factor:.4f}",f"{r.predicted_mean:.2f}",f"{r.bias:+.2f}",f"{r.mae:.2f}"]
            for n,r in zip(["直接还原","训练残差","校准年残差"],rf_check.itertuples())],
           "表 4c　同日随机森林的独立诊断。偏差为预测减观测，单位 μg/m³。",[1.45,1,1.1,1.1,.88])
-    para("仅以前两年训练随机森林，另用第三年估计校准因子，在末年真实天气下评分。训练残差校正没有缩小均值偏差。这里没有用末年成绩反选回顾模型的校正方法。")
+    para("仅以前两年训练随机森林，另用第三年估计校准因子，在末年真实天气下评分。训练残差校正没有缩小均值偏差。校准年残差法的绝对误差较小，但平均预测偏低。")
 
     title("4. 次日重污染二分类")
     auc = s4["auc_comparison"]
@@ -486,6 +493,8 @@ def build_report():
     para(f"GAM-Logit 与普通 Logistic 的 AUC 差为 {auc['difference']:+.5f}。固定已训练模型，在留出年对两组预测按 7 日块配对重抽 {auc['replicates']:,} 次，同日站点共同保留。差值的经验 95% 区间为 [{auc['interval'][0]:+.4f}, {auc['interval'][1]:+.4f}]，跨过零，未显示稳定领先。重污染占比为 {s4['test_heavy_rate_pct']:.2f}%。普通 Logistic 的 AP 更高、Brier 更低。")
     para(f"GAM-Logit 的校准斜率为 {gam_cal:.4f}，截距为 {gam_bin.Cal_Intercept:.4f}。这些数值用来评估概率质量，后续代价计算使用模型原始概率。")
 
+    link_or = pd.read_csv(METRICS_DIR/"binary_logit_odds_ratios.csv").set_index("feature").loc["log_PM25"]
+    para(f"另拟合 16 项变量的二元 Logistic。其余变量固定时，当天 ln(1+PM2.5) 每升高一个训练标准差，次日超过 150 的优势 p/(1−p) 乘以 {link_or.OR_per_SD:.2f}，稳健 95% 区间为 [{link_or.OR_ci_low:.2f}, {link_or.OR_ci_high:.2f}]。")
     title("4.1 次日浓度四档与平行线假设")
     para("有序 Logit 对三个累积阈值施加相同的斜率。参照平行线检验的思路 [6]，分别拟合三个累积二元 Logit，联合检验两组相邻斜率差。将各模型影响函数按日合并，用 Bartlett 权重估计含跨阈值协方差的 7 日滞后 HAC 矩阵。")
     table(["模型","准确率","宏 F1","宏 AUC","等级 MAE","RPS"],
@@ -519,33 +528,35 @@ def build_report():
         "表 7　基于 GAM-Logit 原始概率的留出年结果，基准阈值为 0.50",[.4,.85,.75,.75,1,1,1.1],4)
     figure(10,"阈值变化下的召回率、精确率与加权代价")
     default = cost_df.iloc[0]
-    para(f"r=5 时，漏报从 {default.FN} 降为 {r5.FN:.0f}，误报从 {default.FP} 升为 {r5.FP:.0f}，精确率由 {r5.default_05_precision:.2%} 降至 {r5.opt_precision:.2%}。总损失 5×漏报数+误报数从 {5*default.FN+default.FP:.0f} 降为 {5*r5.FN+r5.FP:.0f}。同日多站可能同时触发，结果不能换算为全市实际社会损失。")
+    para(f"r=5 时，漏报从 {default.FN:.0f} 降为 {r5.FN:.0f}，误报从 {default.FP:.0f} 升为 {r5.FP:.0f}，精确率由 {r5.default_05_precision:.2%} 降至 {r5.opt_precision:.2%}。总损失 5×漏报数+误报数从 {5*default.FN+default.FP:.0f} 降为 {5*r5.FN+r5.FP:.0f}。按值班日算，{r5.target_days:.0f} 个可评估日期中，至少一站报警的天数由 {default.alert_days:.0f} 天增至 {r5.alert_days:.0f} 天。")
 
-    title("5. 次日浓度预报与教学原型")
+    title("5. 次日浓度预报与系统应用")
     para(f"第一年为初始训练窗，第二年每季度向前扩窗一次，按四折合并 MAE 选模，前两年合计 {interval['n_fit']:,} 条重拟合。第三年 {interval['n_calibration']:,} 条样本外对数误差用于校准。模型、误差分布和分位点均在进入末年之前冻结。")
     table(["候选模型","验证 MAE","留出 R²","留出 RMSE","留出 MAE"],
         [[r["model"],f"{r['validation_MAE']:.2f}",f"{r['R2_orig']:.4f}",f"{r['RMSE_orig']:.2f}",f"{r['MAE_orig']:.2f}"] for r in s3["task_r2_nextday_forecast"]],
         "表 7a　次日浓度预报，误差单位为 μg/m³",[2.13,1.03,.84,1.12,1.08],next(i for i,r in enumerate(s3["task_r2_nextday_forecast"]) if r["selected"]))
-    para("将校准误差逐个加到对数预测值上，依次还原为非负浓度。样本均值作为点预测，第 10 和 90 百分位数作为区间端点。四档概率也由这批浓度样本计数得到，超过 150 的比例即沙盘重污染概率。")
+    linear, ridge, tree = s3["task_r2_nextday_forecast"]
+    para(f"三类模型使用相同输入。沿用当天浓度的 MAE 为 {interval['persistence_mae']:.2f} μg/m³。岭回归的验证 MAE 比 OLS 低 {linear['validation_MAE']-ridge['validation_MAE']:.2f}，留出年两者仅差约 {linear['MAE_orig']-ridge['MAE_orig']:.2f} μg/m³。")
+    para("将第三年各条对数误差加到预测值上，还原到非负浓度。取样本均值作点预测，第 10 和 90 百分位作区间端点，落入各档的频率作预测概率。")
     groups = {"all":"全部","above150":"实际超过 150","spring":"春季","summer":"夏季","autumn":"秋季","winter":"冬季"}
     table(["目标日分组","站点日数","实测覆盖率","平均宽度"],
         [[label,str(coverage[k]["n"]),f"{coverage[k]['coverage']:.2%}",f"{coverage[k]['mean_width']:.2f}"] for k,label in groups.items()],
         "表 7b　留出年预测区间的实测表现，宽度单位为 μg/m³",[1.72,1.2,1.22,1.24],1)
-    para(f"实测总体覆盖率为 {coverage['all']['coverage']:.2%}，实际重污染日仅 {coverage['above150']['coverage']:.2%}。所有样本共用历史误差分布，难以适应极端条件。按实测结果分组只能用于事后诊断，未用末年重调区间。")
-    section("5.1 沙盘的使用边界")
-    para("原型提供站点、同日模型、历史归一化、二分类代价和情景模拟五个视图。沙盘以历史记录为基础，可调整部分当日输入。修改后的组合未必在现实中出现，历史覆盖率也不代表特定模拟情景的可靠性。第四个视图单独评估 GAM-Logit，不能与沙盘概率混用。结果仅供教学。")
+    para(f"总体覆盖率为 {coverage['all']['coverage']:.2%}，实际重污染日仅 {coverage['above150']['coverage']:.2%}。所有样本共用一套历史误差分布，极端日的误差更容易落到区间外。")
+    section("5.1 如何使用原型")
+    para("值班人员先在预警页用 GAM-Logit 估计不同阈值的复核量，再在回放页查找具体站点日。回放页使用岭回归预测分布，同时给出浓度、区间和超标概率。")
     title("5.2 四个历史站点日的预报回放")
     cases = pd.read_csv(METRICS_DIR/"scenario_replay.csv")
     cn = st_stats.set_index("station").station_cn
-    para("每项预设只依据输入日天气和浓度筛选，要求次日实测有效。按站点代码和输入日期依次排序，取首条记录。界面与下表共用相同的筛选函数，未按预测误差挑选案例。")
+    para("每项预设只依据输入日天气和浓度筛选，要求次日实测有效。按站点代码和输入日期依次排序，取首条记录。四种预设的首条记录恰好都在奥体中心。")
     table(["情景","站点","目标日","预测","实测","超标概率"],
           [[r.scenario,cn[r.station],r.target_date,f"{r.prediction:.2f}",f"{r.PM25_next:.2f}",f"{r.p3:.2%}"] for r in cases.itertuples()],
           "表 7c　预设回放。预测与实测均为目标日 PM2.5 日均浓度（μg/m³）。",[1.53,.9,1.18,.73,.74,.98])
     winter,wind = cases.iloc[0],cases.iloc[1]
     para(f"{cn[winter.station]}在 {winter.date} 测得 {winter.PM25:.2f} μg/m³。模型给出的次日超标概率为 {winter.p3:.2%}，超过 1/6，实际次日仅 {winter.PM25_next:.2f} μg/m³，形成一次误报。西北风案例的绝对误差为 {wind.abs_error:.2f} μg/m³。四个案例用于展示操作，整体性能仍以全体留出观测为准。")
     section("5.3 预警阈值和最可能档位")
-    para("沙盘中概率最大的浓度档位是四个概率的众数。预警决策只比较第四档概率和给定阈值。例如冬季案例中最可能的档位为 75 至 150 μg/m³，但更高一档的概率也足以触发模拟预警。这两条信息回答不同问题。")
-    para("查看历史输入时可展开数据来源，核对前一日和前 3、7 日浓度。修改输入后，系统隐藏实测评分，因为改动后没有对应的真实结果。预设未使用固定倍数推算历史浓度，也没有借用次日观测来计算概率。")
+    para("回放页用概率最大的档位标注浓度等级。预警决策只比较第四档概率和给定阈值。例如冬季案例中最可能的档位为 75 至 150 μg/m³，但更高一档的概率也足以触发模拟预警。因此，值班人员还要看重污染概率。")
+    para("查看历史输入时可展开数据来源，核对前一日和前 3、7 日浓度。修改输入后，系统隐藏实测评分，因为改动后没有对应的真实结果。例如改动风速时，系统同步更新东西和南北风分量，其余污染物沿用所选日的值。")
     section("演示入口")
     para("项目视频展示了监测网、归一化、阈值调整和历史回放。离线播放请打开提交包中的 video/demo.mp4。")
     for label,url in [("查看项目代码和结果", PROJECT),("播放字幕演示视频", VIDEO)]:
@@ -559,36 +570,32 @@ def build_report():
         link.append(run._r)
         p._p.append(link)
 
-    title("6. 第 15 组分工与成果核验")
-    para("小组按工作模块分配责任。下表列出各模块的负责人和复核入口。公共仓库可核对代码和结果，无法据此推算个人投入时长或贡献比例。")
-    table(["姓名与学号","负责模块","任务与复核入口"],
+    title("6. 第 15 组分工与项目进度")
+    para("日表按站点和日期连接。徐佳咏使用当日观测做气象分析，刘梓涵按目标日组织预报样本。唐独彪从两套结果表读取图表与回放数据，彭奕尊负责汇总和检查日期边界。")
+    table(["姓名与学号","负责模块","任务与文件"],
           [[f"{n}\n{sid}",role,task+"\n"+files] for n,sid,role,task,files in TEAM],
-          "表 8　课程项目责任分工",[1.03,1.37,3.92])
-    section("复现过程与验收证据")
-    para("所有结果由同一套脚本生成。依次检查原始小时记录、站点日标签、留出年预测、历史回放与打包内容，避免报告和模型使用不同版本。")
-    table(["检查阶段","可复算结果","核验文件"],
-          [["原始数据",f"{s1['total_hourly_rows']:,} 条小时记录，{s1['valid_target_days']:,} 个有效站点日","01_data_prep_summary.json"],
-           ["次日选模","第二年四个季度依次向前验证","forecast_rolling_cv.csv"],
-           ["留出评估",f"{s4['test_n']:,} 条次日分类与浓度预测","warning_holdout.csv、forecast_holdout.csv"],
-           ["情景验收","四项预设、十档代价比和自定义输入","scenario_replay.csv、tests/test_pipeline.py"],
-           ["发布检查","核对关键指标和压缩包内逐项文件","code/release.py"]],
-           "表 9　阶段成果与验收依据。指标表位于 outputs/metrics/。",[1,2.43,2.9])
-    para("运行 python code/run_all.py --release 可依次完成重算、测试、文档导出及打包。项目保留训练、验证和测试的不同时间范围，供复核时逐项对照。")
+          "表 8　组内分工",[1.03,1.37,3.92])
+    section("从日表到站点回放")
+    para("最初按输入日截断，2 月 29 日输入对应的 3 月 1 日标签进入了训练期。改按目标日切分后，跨年度的 12 条记录归入留出年。日均值另按有效小时筛选，处理记录见项目根目录《项目记录》。")
+    table(["日期","版本","阶段结果"],
+          [["12 月 28 日","8e56189","初版二分类测试表有 4,368 条记录，代价表含 6 档。"],
+           ["12 月 28 日","e609dbd",f"目标日切分后保留 {s4['test_n']:,} 条。逐一计算 1 至 10 档代价。"],
+           ["12 月 29 日","99fe261","逐季扩窗验证，导出四组站点回放并录制字幕演示。"],
+           ["本版","次日基准",f"在相同的 {s4['test_n']:,} 条记录上比较沿用当天浓度、OLS、岭回归和提升树。"]],
+          "表 9　2026 年 12 月项目版本记录",[1.16,1.06,4.1])
+    para("以预警页为例，分类模型导出各站每日概率，界面按代价比读取结果。测试程序从明细重新计数，逐档检查误报、漏报、预警天数和滑块显示值。")
 
-    title("7. 研究局限与工具使用说明")
-    para("全期归一化用于描述历史，跨年预报只使用目标日前可获得的信息。只有一个末年留出窗口，换站点、年份或监测制度后需要重新评估。逐站误差可能共同波动，日期分块也无法消除所有空间依赖。")
-    para("扩大监测年度，引入独立排放清单、边界层高度与区域传输信息，有助于区分气象与其他因素。预报可在新的训练期比较按季节或预测风险分层的误差模型，再用独立年份检验极端日覆盖。")
-    section("7.1 如何核对结果")
-    para("从逐站预测明细按目标日期筛选留出年。二分类表 warning_holdout.csv 保存原始概率与真实标签，可按每个阈值重算漏报和误报。浓度表 forecast_holdout.csv 保存真实浓度、均值和区间端点，可按季节复算覆盖率。")
-    para("历史分解表中，标准天气预测加天气差及未解释残差等于实测均值。先在同一基准上计算变化，再按表格精度舍入。各年权重取决于有效站点日数，逐月权重相同的趋势分析与年度汇总应分别阅读。")
-    section("7.2 生成式 AI 工具使用说明")
-    para("项目使用生成式 AI 辅助编程、图表排版和文献梳理。本次修订也使用 Codex 检查数据切分、统计检验和原型，修改脚本、编写测试并据复算结果更新报告与演示文稿。AI 还协助制作了字幕演示和分段讲稿。自动检查覆盖标签日期、观测有效性、概率分布、年度分解和导出文件。")
+    title("7. 结论与改进方向")
+    para(f"北京 12 站在最后一个观测年出现反弹，观测浓度同比增加 {year.pm25_obs_yoy:.2f} μg/m³。按相同历月的历史气象分布比较，天气项增加 {year.weather_yoy:.2f} μg/m³，约占这次增量的 {year.weather_yoy/year.pm25_obs_yoy:.0%}。分解结果还包含标准天气下的变化和模型残差。")
+    section("7.1 值班人员要复核多少条预警")
+    para(f"一次漏报按五次误报计，阈值从 0.5 降到 1/6 后，少漏报 {default.FN-r5.FN:.0f} 次，多误报 {r5.FP-default.FP:.0f} 次。站点预警总数从 {default.TP+default.FP:.0f} 条增加到 {r5.TP+r5.FP:.0f} 条，其中有 {r5.six_station_days:.0f} 天至少六站同时报警。安排值班时要同时考虑报警天数和同日多站复核量。")
+    para("考虑一次区域污染过程可能同时影响多个站点，下一步可按同日相邻站点合并复核任务，记录每次处理的耗时，再用实际记录估计代价比。按站点日计算的加权损失只衡量给定代价下的决策取舍。")
+    section("7.2 如何减少极端日的预报偏差")
+    para(f"留出年中，实际重污染日的区间覆盖率只有 {coverage['above150']['coverage']:.2%}。回放中，冬季静稳后的浓度骤降和夏季降雨后的浓度回升都出现较大误差。可按预报时已知的季节和预测风险分层，分别估计误差分布，再在后续年份比较覆盖率、区间宽度和误报数。")
+    para("目前只留出了一年，站点也集中在北京。后续可加入独立年份、边界层高度和区域输送指标，检验重污染转折日的误差。历史趋势分析还需配合排放清单和站点变迁记录，区分天气、排放和监测网络的影响 [2,10]。")
+    section("7.3 AI 工具使用情况")
+    para("项目使用 Codex 编写和调试分析脚本、交互页面与测试，整理文献和实验结果，并生成报告、幻灯片、讲稿及演示字幕。")
 
-    # ==========================================================
-    para(f"修订前的次日二分类表含 4,368 个测试站点日，修订后按目标日切分并要求至少 20 小时实测，保留 {s4['test_n']:,} 条。代价表从 6 个比值补到 10 个。三条累积斜率的联合检验取代了原本不适用的似然比比较。")
-    para("组员提供组号和身份信息，明确公开范围和材料要求。自动测试只能核对程序结果。模型假设是否合理、表述是否符合课程要求，以及现场演示效果，仍需组员结合原始资料人工判断。")
-    # 参考文献
-    # ==========================================================
     title("8. 参考文献")
     refs = [
         "[1] Zhang, S., Guo, B., Dong, A., He, J., Xu, Z., & Chen, S. X. (2017). Cautionary tales on air-quality improvement in Beijing. Proceedings of the Royal Society A: Mathematical, Physical and Engineering Sciences, 473(2205), 20170457.",
@@ -599,8 +606,8 @@ def build_report():
         "[6] Brant, R. (1990). Assessing proportionality in the proportional odds model for ordinal logistic regression. Biometrics, 46(4), 1171–1178.",
         "[7] Vickers, A. J., & Elkin, E. B. (2006). Decision curve analysis: a novel method for evaluating prediction models. Medical Decision Making, 26(6), 565–574.",
         "[8] 中华人民共和国环境保护部. (2012). 《环境空气质量标准》(GB 3095-2012) 与《环境空气质量指数（AQI）技术规定（试行）》(HJ 633-2012).",
-        "[9] Chen, S. (2017). Beijing Multi-Site Air-Quality Data. UCI Machine Learning Repository. https://doi.org/10.24432/C5RK5G",
-        "[10] Statistical and machine learning methods for evaluating trends in air quality under changing meteorological conditions. Atmospheric Chemistry and Physics, 22 (2022). https://doi.org/10.5194/acp-22-10551-2022",
+        "[9] Chen, S. (2017). Beijing Multi-Site Air Quality [Dataset]. UCI Machine Learning Repository. https://doi.org/10.24432/C5RK5G",
+        "[10] Qiu, M., Zigler, C., & Selin, N. E. (2022). Statistical and machine learning methods for evaluating trends in air quality under changing meteorological conditions. Atmospheric Chemistry and Physics, 22, 10551–10566. https://doi.org/10.5194/acp-22-10551-2022",
     ]
     for ref in refs:
         p = doc.add_paragraph()

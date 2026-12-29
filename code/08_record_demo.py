@@ -76,7 +76,8 @@ class Screen:
             self.send()
 
     def choose(self,value):
-        obj = self.page.get_by_text(value,exact=True).first
+        obj = self.page.get_by_text(value,exact=True).filter(visible=True).first
+        obj.wait_for(state="visible")
         rect = obj.bounding_box()
         self.move(rect["x"]+rect["width"]*.5,rect["y"]+rect["height"]*.5)
         self.send(3)
@@ -135,12 +136,26 @@ def record(page,pipe):
             "右侧是各站原始浓度均值。地图颜色反映模型调整后的差异，两者含义不同。")
     r.choose("LMM 空间随机效应偏离 (%)")
     r.move(900,464)
+    r.scene("日均筛选",f"有 {prep['low_valid_hours_replaced']} 个站点日不足 6 小时，插补值只作模型输入。",
+            f"少于 20 小时的 {prep['invalid_target_days']} 个站点日全部排除在评分之外。右表可对照原始均值与输入值。")
+    r.choose("数据清洗与模型诊断")
+    r.scroll(143)
+    r.move(1116,691)
+    r.scene("异常高值",f"四分位距法标出了 {prep['outlier_summary']['count_above_IQR_fence']} 个高值。高值日可能正是需要预警的日子。",
+            f"主模型保留这些观测。按训练期 99.5% 分位数缩尾后，时间系数相对变化 {result['winsor995_sensitivity']['diff_pct']:.2f}%。",8)
+    r.choose("至少 20 小时")
+    r.move(734,663)
     r.scene("变量诊断","气温与季节高度相关，单个回归系数可能不稳定。",
-            "使用训练集完整设计矩阵检查共线性。去掉露点后，仍需谨慎解释气温系数。")
-    r.choose("数据诊断与假设检验台")
+            "使用训练集完整设计矩阵检查共线性。去掉露点后，气温仍和年周期变量相关。")
     r.scroll(77)
     r.choose("VIF 共线性与相关矩阵")
     r.move(764,530)
+    linear = result["task_r2_nextday_forecast"][0]
+    r.scene("次日选模",f"次日岭回归的验证误差为 {chosen['validation_MAE']:.2f}，普通最小二乘为 {linear['validation_MAE']:.2f}。",
+            f"末年两者的平均绝对误差分别为 {chosen['MAE_orig']:.2f} 和 {linear['MAE_orig']:.2f} 微克每立方米，表现接近。",10)
+    r.choose("次日选模")
+    r.scroll(143)
+    r.move(1006,641)
     r.scene("历史趋势",f"按全年历史气候平均，GAM 月序列的年斜率为 {trend['slope']:+.2f} 微克每立方米。",
             "曲线还会受时间平滑和未记录因素影响，不能单独据此判断人为减排量。")
     r.choose("气象归一化与年度变化")
@@ -164,9 +179,12 @@ def record(page,pipe):
     page.wait_for_timeout(600)
     r.shot()
     r.move(1272,348,15)
+    r.scene("值班安排",f"代价比为 6 时，至少一站触发预警的天数增至 {costs[5]['alert_days']} 天。",
+            f"在 {costs[5]['target_days']} 个有记录的目标日中，有 {costs[5]['six_station_days']} 天至少六站同时触发。值班人员可据此估算复核量。",8)
+    r.move(810,528)
     r.scene("浓度预报",f"同日估计的平均绝对误差为 {gam['MAE_orig']:.2f}，次日预报为 {chosen['MAE_orig']:.2f} 微克每立方米。",
             "次日模型在第二年逐季验证，第三年校准误差，第四年评分。沙盘的概率来自同一个浓度分布。",10)
-    r.choose("极端气象交互推演沙盘")
+    r.choose("历史回放与情景模拟")
     r.scroll(120)
     r.move(1388,245)
     r.scene("冬季误报",f"冬季静稳日之后，预测均值 {float(a['prediction']):.2f}，实测 {float(a['PM25_next']):.2f} 微克每立方米。",
@@ -185,7 +203,7 @@ def record(page,pipe):
         r.scroll(279)
         r.move(1270,438)
     r.scene("适用范围",f"第 10 至 90 分位区间的总体覆盖率为 {cv['all']['coverage']:.2%}，重污染日仅 {cv['above150']['coverage']:.2%}。",
-            "项目用于课堂分析。要用于实际预警，还需要新年份的独立验证和极端浓度区间校准。",10)
+            "下一步按季节和预报风险校准区间，再用新年份检验重污染日的覆盖率。",10)
     r.scroll(0)
     r.move(703,263)
     r.finish()

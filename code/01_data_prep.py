@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """
 01_data_prep.py
-北京 12 站点空气质量数据清洗、日尺度面板聚合、缺失诊断与无泄漏特征工程
+北京 12 站点空气质量数据清洗、日尺度面板聚合、缺失诊断与特征构建
 数据集来源：UCI Beijing Multi-Site Air-Quality Dataset (2013-03-01 至 2017-02-28, CC BY 4.0)
 原始论文：Zhang et al. (2017), Proceedings of the Royal Society A, 473(2205), 20170457.
 """
@@ -199,7 +199,7 @@ def build_daily_panel():
     }
 
     # =========================
-    # 无时间泄漏数据清洗与插补
+    # 输入缺失处理
     # =========================
     clean = raw_daily.merge(meta_df, on="station", how="left")
     clean = clean.sort_values(["station", "date"]).reset_index(drop=True)
@@ -211,7 +211,7 @@ def build_daily_panel():
     clean["PM25_imputed"] = low_valid_mask.astype(int)
     clean.loc[low_valid_mask, "PM25"] = np.nan
 
-    # 第 1 步：同日同功能区空间中位数插补（完全不涉及未来日期！）
+    # 第 1 步：同日同功能区空间中位数插补
     # 第 2 步：同日全市空间中位数插补
     # 第 3 步仅沿站内时间轴前向传播，保留仍未解决的缺失。
     impute_cols = [
@@ -254,7 +254,7 @@ def build_daily_panel():
     }
 
     # =========================
-    # 时空特征工程（严防未来泄漏）
+    # 时空特征工程
     # =========================
     clean["year"] = clean["date"].dt.year
     clean["day"] = clean["date"].dt.day

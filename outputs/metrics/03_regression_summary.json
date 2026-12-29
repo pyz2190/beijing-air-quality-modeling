@@ -12,6 +12,7 @@
     "n_fit": 8500,
     "n_calibration": 4272,
     "validation_mae": {
+      "OLS": 39.711579181744746,
       "Ridge α=0.1": 39.711030457903156,
       "Ridge α=1": 39.706080720624556,
       "Ridge α=10": 39.65485490691791,
@@ -50,7 +51,8 @@
         "coverage": 0.6739,
         "mean_width": 123.53
       }
-    }
+    },
+    "persistence_mae": 44.42
   },
   "task_r1_attribution_models": [
     {
@@ -143,6 +145,14 @@
     }
   ],
   "task_r2_nextday_forecast": [
+    {
+      "model": "OLS",
+      "selected": false,
+      "validation_MAE": 39.712,
+      "R2_orig": 0.3773,
+      "RMSE_orig": 56.87,
+      "MAE_orig": 37.06
+    },
     {
       "model": "Ridge α=1000",
       "selected": true,

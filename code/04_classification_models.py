@@ -314,7 +314,11 @@ def run_classification_pipeline():
         m_def = calc_cost_metrics(0.50)
         m_opt = calc_cost_metrics(t_opt)
         cost_saving_pct = (m_def["avg_weighted_cost"] - m_opt["avg_weighted_cost"]) / m_def["avg_weighted_cost"] * 100.0
+        daily_alerts = test_df.assign(alert=np.asarray(p_main) >= t_opt).groupby("target_date").alert.sum()
         cost_rows.append({
+            "target_days": int(len(daily_alerts)),
+            "alert_days": int(daily_alerts.gt(0).sum()),
+            "six_station_days": int(daily_alerts.ge(6).sum()),
             "cost_ratio_FN_to_FP": r,
             "bayes_optimal_threshold": t_opt,
             **{k:m_opt[k] for k in ("TP","FP","FN","TN")},
