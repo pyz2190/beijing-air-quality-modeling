@@ -114,7 +114,7 @@ def package():
     paths = [ROOT/file for file in ["README.md","requirements.txt","LICENSE",
                                    ".gitignore",".streamlit/config.toml","requirements-video.txt",
                                    "ppt/四人答辩讲稿.md","video/demo.mp4","video/demo.srt","video/replay.png"]]
-    for pattern in ["code/*.py","code/tests/*.py","data/*.csv","data/*.xz","data/*.md","outputs/figures/fig*.png",
+    for pattern in ["code/*.py","code/*.mjs","code/tests/*.py","data/*.csv","data/*.xz","data/*.md","outputs/figures/fig*.png",
                     "outputs/models/*.joblib","outputs/metrics/*.csv","outputs/metrics/*.json"]:
         paths.extend(sorted(ROOT.glob(pattern)))
     for pattern in ["report/项目报告*.docx","report/项目报告*.pdf","ppt/答辩PPT*.pptx"]:
