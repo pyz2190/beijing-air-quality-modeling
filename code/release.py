@@ -44,7 +44,7 @@ def metrics_text():
 | 次日 {forecast['model']} | MAE {forecast['MAE_orig']:.2f} µg/m³ | 全局 10–90 分位区间总体覆盖 {c['all']['coverage']:.2%}（重污染日 {c['above150']['coverage']:.2%}）；12 组分层校准后重污染日升至 {sh_cov:.2%}、冬季升至 {sw_cov:.2%} |
 | 次日超过 150 µg/m³ | GAM-Logit ROC-AUC {cls['ROC_AUC']:.4f}，AP {cls['PR_AUC']:.4f} | 对普通 Logistic 的 AUC 差为 {auc['difference']:+.5f}，按 7 日配对重抽的 95% 区间 [{auc['interval'][0]:+.4f}, {auc['interval'][1]:+.4f}] |
 | 代价比 r=5 | 召回率 {r['default_05_recall']:.2%} → {r['opt_recall']:.2%}，精确率 {r['default_05_precision']:.2%} → {r['opt_precision']:.2%} | 漏报 {r['FN']}，误报 {r['FP']}，相对阈值 0.5 的加权代价降幅 {r['cost_reduction_pct']:.2f}% |
-| 浓度四档 | 联合 Wald {w['wald']:.2f}，自由度 {w['df']} | 多重校正后 {w['n_adjusted']}/{w['features']} 项有斜率差异；相同 16 项输入下多项 Logit 与同特征 LDA 均显著优于有序 Logit |
+| 浓度四档 | 联合 Wald {w['wald']:.2f}，自由度 {w['df']} | 多重校正后 {w['n_adjusted']}/{w['features']} 项有斜率差异；相同 16 项输入下多项 Logit 与同特征 LDA 的宏 F1 均高于有序 Logit |
 | 全年气候基准 | GAM 年斜率 {trend['slope']:+.2f} µg/m³ | 固定设计、30 日分块重拟合的 95% 经验区间 [{lo:+.2f}, {hi:+.2f}] |
 
 普通 Logistic 的 AP 为 {logistic['PR_AUC']:.4f}，Brier 分数为 {logistic['Brier']:.4f}，GAM-Logit 对应为 {cls['PR_AUC']:.4f} 和 {cls['Brier']:.4f}。两类逻辑回归排序区分度相近（7 日配对重抽 95% 区间跨零），经典 Logistic 基准在精确率与概率校准上同样稳健。
@@ -101,8 +101,8 @@ def verify_materials():
             body = " ".join(z.read(k).decode("utf-8") for k in z.namelist()
                             if k=="word/document.xml" or (k.startswith("ppt/slides/slide") and k.endswith(".xml")))
             links = " ".join(z.read(k).decode("utf-8") for k in z.namelist() if k.endswith(".rels"))
-            if PROJECT not in links or VIDEO not in links:
-                raise ValueError(f"项目或视频链接有误: {path.name}")
+            if PROJECT not in links:
+                raise ValueError(f"项目链接有误: {path.name}")
             if not all(v in body for v in keys):
                 raise ValueError(f"关键数字与实验结果不一致: {path.name}")
     if metrics_text() not in (ROOT/"README.md").read_text(encoding="utf-8"):

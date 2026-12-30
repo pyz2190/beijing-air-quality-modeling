@@ -1251,7 +1251,7 @@ def main():
             with b_col2:
                 st.markdown('<div style="font-size:0.92rem;font-weight:700;color:#0F172A;margin-bottom:0.45rem;">4 级序次预警模型综合对照</div>', unsafe_allow_html=True)
                 st.dataframe(tables["ord_comp"], width="stretch", height=307)
-                st.caption("表末两行将判别分析同样限制在 16 项核心输入：放宽平行线约束后多项 Logistic 显著优于有序 Logit 且宏 AUC 最高，同特征 LDA 则取得最优准确率、宏 F1 与 RPS。")
+                st.caption("表末两行将判别分析同样限制在 16 项核心输入：多项 Logistic 的宏 F1 高于有序 Logit，宏 AUC 最高，同特征 LDA 则取得最优准确率、宏 F1 与 RPS。")
         with t3:
             render_comparison(tables, int(r_slider), meta)
 
